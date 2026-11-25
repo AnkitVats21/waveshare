@@ -189,3 +189,10 @@ Recordings page or `/api/recordings/*`.
   192.168.x, 172.16-31.x, 127.x, localhost, *.local). Public endpoints must
   use HTTPS. Total imported tool declarations are capped at 24 KB to protect
   PSRAM and avoid Gemini handshake rejections.
+- **Core 0 saturated for ~20 s during a busy briefing (seen 2026-11-25).**
+  A briefing that ran several tool calls (notes, schedule, weather, news)
+  while the hub link kept retrying an unreachable hub (TLS connect
+  timeouts) starved IDLE0: the task watchdog fired three times, naming
+  `weather`, `OpusEngine` and `gemini_proto` in turn. Low-priority tasks on
+  core 0 stall meanwhile; the alarm task saw the briefing spoken 8 s late.
+  Cause not found yet.

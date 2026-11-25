@@ -5,6 +5,7 @@
 #include "media_player/IPlaybackObserver.h"
 #include "services/alarm/AlarmRing.h"
 #include "services/alarm/AlarmSchedule.h"
+#include "services/announce/Announcer.h"
 #include "services/storage/SystemDatabase.h"
 #include "freertos/semphr.h"
 #include <deque>
@@ -62,20 +63,12 @@ public:
     static AlarmWhen whenOf(const AlarmDoc& doc);
 
     // ── Scheduled items (system.ndb "reminders") ─────────────────────────
-    // A due reminder chimes and is marked pending until it is spoken or
-    // acknowledged (docs/alarm-design.md, "Delivery"). A due action (action
-    // = true) opens the session without a chime and is never pending: when
-    // it can't be carried out (offline), it is skipped.
+    // A due reminder is marked pending and handed to the Announcer, which
+    // chimes and speaks it (docs/alarm-design.md, "Delivery"); pending is
+    // cleared once it is spoken or acknowledged. A due action (action =
+    // true) opens the session without a chime and is never pending: when it
+    // can't be carried out (offline), it is skipped.
     static constexpr size_t MAX_REMINDER_TEXT = 200;
-    // Offline: the reminder chime this many times, this far apart.
-    static constexpr int OFFLINE_CHIMES = 3;
-    static constexpr uint32_t OFFLINE_CHIME_GAP_MS = 2500;
-    // The session opens after the chime; if Gemini has not started speaking
-    // this long after, the reminder is delivered as offline.
-    static constexpr uint32_t CHIME_MS = 1000;
-    static constexpr uint32_t SPEAK_TIMEOUT_MS = 25000;
-    // After speech starts, the delivery turn may run this long (tool calls).
-    static constexpr uint32_t SCHEDULED_TURN_MS = 60000;
 
     std::vector<std::pair<int, ReminderDoc>> reminders();
     // Like saveAlarm; a changed reminder is no longer pending.
@@ -88,6 +81,13 @@ public:
     // the schedule tools refuse to change the schedule (a recurring routine
     // can't add or remove items unattended). Any task.
     bool inScheduledTurn() const;
+
+    // ── Announcements (services/announce) ────────────────────────────────
+    // The Announcer runs on this task. Queues an item and wakes the task;
+    // returns its id, 0 if refused (queue full, empty text). Any task.
+    uint32_t announce(Announce::Request req);
+    // Status and cancel; thread-safe.
+    Announce::Announcer& announcer() { return m_announcer; }
 
     // ── Briefing music (docs/alarm-design.md, "Briefing music") ──────────
     // Played under the briefing after an alarm with briefing is stopped: full
@@ -210,15 +210,26 @@ private:
     void migrateAlarmsFile();
     // Fires what is due; returns ms until the next check.
     uint32_t checkSchedule();
-    // Marks due reminders pending and queues them; returns the next reminder time (0 = none).
+    // Marks due reminders pending and announces them; returns the next reminder time (0 = none).
     int64_t checkReminders(int64_t now);
-    // Starts delivering the queued reminders once no alarm is ringing or
-    // snoozed and no session is busy.
-    void deliverReminders();
-    // Advances a delivery; returns ms until it needs the task again, 0 if none.
-    uint32_t tickDelivery();
-    void startOfflineChimes();
+    // Ticks the Announcer with the device's facts; ms until it needs the task, 0 if idle.
+    uint32_t tickAnnouncer();
+    // The briefing is queued or being delivered.
+    bool briefingLive() const;
+    void queueBriefing();
     void persistSnooze(int id, uint32_t until);
+
+    // The Announcer's device side: chimes, sessions, turns; acks reminders.
+    class AnnouncePort : public Announce::Port {
+    public:
+        explicit AnnouncePort(AlarmService& svc) : m_svc(svc) {}
+        void chime() override;
+        bool openSession(bool quiet, uint32_t silence_ms) override;
+        void sendTurn(const std::string& prompt) override;
+        void settled(const Announce::Item& item) override;
+    private:
+        AlarmService& m_svc;
+    };
 
     std::mutex m_cmd_mutex;
     std::deque<Command> m_cmds;
@@ -247,14 +258,11 @@ private:
     // snoozed, and Stop cancels it. It rings from checkSchedule().
     int m_waiting_snooze_id = 0;
     uint32_t m_waiting_snooze_until = 0;
-    // Reminders due and not yet delivered (this task only).
-    std::vector<int> m_reminders_due;
-    enum class Delivery : uint8_t { None, Chime, Speaking, Offline };
-    Delivery m_delivery = Delivery::None;
-    std::vector<int> m_delivering;     // ids being delivered
-    bool m_delivering_reminder = false; // at least one of them is a reminder (not an action)
-    bool m_briefing_due = false;        // an alarm with briefing was stopped; delivered as an action
-    bool m_delivering_briefing = false; // the delivery carries the briefing
+    Announce::Announcer m_announcer;
+    AnnouncePort m_announce_port{*this};
+    // The briefing's announcement (an alarm with briefing was stopped, or an
+    // automatic briefing started); 0 = none.
+    uint32_t m_briefing_id = 0;
     Music m_music = Music::None;
     std::string m_music_path;           // "" = silent (no music, the soft tone rang)
     uint32_t m_music_start_ms = 0;      // where the music resumes
@@ -262,14 +270,6 @@ private:
     RingOptions m_auto_ring;
     uint64_t m_music_until_ms = 0;      // end of the current phase
     bool m_briefing_spoken = false;     // the briefing's reply has played out
-    // The model turn answering a delivery: turnsCompleted() when it was
-    // sent, until the deadline (inScheduledTurn).
-    std::atomic<uint32_t> m_sched_turn{0};
-    std::atomic<uint64_t> m_sched_until_ms{0};
-    std::string m_delivery_prompt;
-    uint64_t m_delivery_start_ms = 0;
-    uint64_t m_delivery_next_ms = 0;   // next step (Chime, Offline) or deadline (Speaking)
-    int m_chimes_left = 0;
     std::mutex m_status_mutex;
     Status m_status;
     // For the live ringing_ms / snooze_left_ms in status()

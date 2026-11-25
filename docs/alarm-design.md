@@ -246,11 +246,14 @@ due item (until that turn completes, at most 85 s), `schedule` and
 `cancel_scheduled` refuse, so a recurring routine can't add or remove items
 unattended.
 
+Delivery is done by the Announcer (`main/services/announce/`), which also
+speaks agents' messages; AlarmService hands it due items and the briefing.
+
 ### Conflicts
 
 | Going on | Reminder does |
 |---|---|
-| Alarm ringing or snoozed | Waits; delivered after the alarm stops. |
+| Alarm ringing or snoozed | Waits; delivered after the alarm stops (also when the alarm starts during the delivery). |
 | Assistant session | Chimes now; the text is sent into the open session after the current turn ends, instead of opening a new one. |
 | Music | Chime ducks it; voice pauses it; it resumes after the session, as usual. |
 | Two reminders in the same minute | One chime, one session, both texts. |

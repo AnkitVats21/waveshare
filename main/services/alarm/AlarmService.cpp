@@ -16,6 +16,7 @@
 #include "services/time/TimeSyncHelper.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_random.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <algorithm>
@@ -73,7 +74,10 @@ AlarmService::AlarmService()
           ThreadConfig::Priority::LOW,
           ThreadConfig::CORE_NETWORK,
           COMP::ALARM
-       })
+       }),
+      // Ids from a random start, so a caller polling across a reboot can't
+      // mistake a new item for its old one.
+      m_announcer((esp_random() & 0x3FFFFFFF) | 1)
 {}
 
 bool AlarmService::begin() {
@@ -412,7 +416,7 @@ void AlarmService::handle(Command& cmd) {
             if (action == AlarmRing::Action::Finish && cmd.restore && m_ring_briefing) {
                 // Stopped by the user (not timed out, not replaced by music).
                 ESP_LOGI(TAG, "Alarm %d stopped; briefing next", m_ring.alarmId());
-                m_briefing_due = true;
+                queueBriefing();
                 m_music_path = song ? m_tone_path : "";
                 m_music_start_ms = pos;
             }
@@ -483,7 +487,7 @@ void AlarmService::apply(AlarmRing::Action action) {
         silence();
         giveBack();
         // The briefing keeps the player (the old music waits for its end).
-        if (m_briefing_due) {
+        if (briefingLive()) {
             startBriefingMusic(m_music_path, m_music_start_ms);
         } else {
             NexusPlayer::getInstance().endAlarm(true);
@@ -714,7 +718,7 @@ void AlarmService::startAutoBriefing(const RingOptions& opts, bool has_song) {
     m_auto_pending = true;
     raiseVolume();
     NexusPlayer::getInstance().beginAlarm(this);   // the old music waits
-    m_briefing_due = true;
+    queueBriefing();
     startBriefingMusic(has_song ? m_tone_path : "", 0);
 }
 
@@ -722,7 +726,9 @@ void AlarmService::ringAfterBriefing(bool briefing_after_stop) {
     // The music under the briefing, if audible, becomes the ring.
     const bool playing = !m_music_path.empty() && m_music >= Music::Intro && m_music <= Music::Tail;
     m_auto_pending = false;
-    m_briefing_due = false;
+    // A briefing not started yet won't be (one being delivered goes on).
+    if (m_briefing_id) m_announcer.cancel(m_briefing_id, nowMs());
+    m_briefing_id = 0;
     AudioOrchestrator::getInstance().setMusicUnderVoice(false);
     setMusic(Music::None);   // the player stays the alarm's
     Command c{CmdType::Ring};
@@ -763,7 +769,7 @@ uint32_t AlarmService::tickBriefingMusic() {
     auto& agent = VoiceAgent::active();
     // The briefing's turn is over and its voice has played out.
     if (m_music == Music::UnderVoice && !m_briefing_spoken &&
-        agent.turnsCompleted() != m_sched_turn.load() && !orch.isVoiceActive()) {
+        agent.turnsCompleted() != m_announcer.scheduledTurn() && !orch.isVoiceActive()) {
         m_briefing_spoken = true;
         m_music_until_ms = now + BRIEFING_FOLLOWUP_MS;   // the follow-up window
     }
@@ -773,7 +779,7 @@ uint32_t AlarmService::tickBriefingMusic() {
         // and a refused setup reconnects: a second handshake). Not coming:
         // the delivery gave up (offline). Or waited long enough.
         if ((session && agent.ready()) ||
-            (m_delivery == Delivery::None && !m_briefing_due) || now >= m_music_until_ms) {
+            !briefingLive() || now >= m_music_until_ms) {
             playBriefingMusic();
         }
         break;
@@ -781,7 +787,7 @@ uint32_t AlarmService::tickBriefingMusic() {
         if (orch.isVoiceActive()) {
             m_briefing_spoken = false;
             setMusic(Music::UnderVoice);   // the orchestrator ducked it
-        } else if ((m_delivery == Delivery::None && !m_briefing_due && !session) || now >= m_music_until_ms) {
+        } else if ((!briefingLive() && !session) || now >= m_music_until_ms) {
             // No briefing (offline, skipped, or never spoke).
             if (m_auto_pending) {
                 ringAfterBriefing(false);
@@ -892,7 +898,11 @@ int64_t AlarmService::checkReminders(int64_t now) {
         }
         mergeReminder(id, upd, fields);
         ESP_LOGI(TAG, "%s %d due: \"%s\"", r.action ? "Action" : "Reminder", id, r.text.c_str());
-        m_reminders_due.push_back(id);
+        Announce::Request req;
+        req.kind = r.action ? Announce::Kind::Action : Announce::Kind::Reminder;
+        req.text = r.text;
+        req.ref = id;
+        if (!m_announcer.submit(std::move(req), nowMs())) ESP_LOGW(TAG, "Announcer full; reminder %d stays pending", id);
     }
     return next;
 }
@@ -907,148 +917,88 @@ constexpr const char* BRIEFING =
     "Speak slowly and calmly; they have just woken up. Background music may be playing on purpose: leave "
     "playback alone and don't mention it.";
 
-struct DueItem {
-    std::string text;
-    bool action;
-};
-
-// The first turn of the delivery session. Reminders are told to the user;
-// actions are carried out and confirmed in a few words, which also marks
-// the delivery done (tickDelivery waits for speech).
-std::string schedulePrompt(const std::vector<DueItem>& items) {
-    std::string p = "[Automatic message from the device, not spoken by the user] ";
-    p += items.size() == 1 ? "An item the user scheduled is due now:" : "Items the user scheduled are due now:";
-    for (size_t i = 0; i < items.size(); ++i) {
-        p += "\n" + std::to_string(i + 1) + (items[i].action ? ". [action] " : ". [reminder] ") + items[i].text;
-    }
-    p += "\nTell the user each reminder briefly and naturally. Carry out each action with your tools, then "
-         "confirm it in a few words; don't call it a reminder. If an action names a routine, read the note "
-         "'routines' and follow its steps.";
-    return p;
-}
-
 } // namespace
 
-void AlarmService::deliverReminders() {
-    if ((m_reminders_due.empty() && !m_briefing_due) || m_delivery != Delivery::None ||
-        m_ring.state() != AlarmRing::State::Idle) {
-        return;
-    }
-    // A session in the middle of a turn (or closing) finishes first.
-    const AssistantState st = EmbeddedSysDb::getInstance().snapshot().assistant.session_state;
-    if (st != AssistantState::Idle && st != AssistantState::StreamingUserAudio &&
-        st != AssistantState::WaitingForFollowup) {
-        return;
-    }
-    m_delivering.clear();
-    m_delivering.swap(m_reminders_due);
-    std::vector<DueItem> items;
-    m_delivering_reminder = false;
-    m_delivering_briefing = m_briefing_due;
-    if (m_briefing_due) {
-        items.push_back({BRIEFING, true});
-        m_briefing_due = false;
-    }
-    for (int id : m_delivering) {
-        ReminderDoc r;
-        if (loadReminder(id, r) && !r.text.empty()) {
-            items.push_back({r.text, r.action});
-            m_delivering_reminder |= !r.action;
-        }
-    }
-    if (items.empty()) {
-        m_delivering.clear();
-        return;
-    }
-    m_delivery_prompt = schedulePrompt(items);
-    // One chime for all the reminders due together; the session opens after
-    // it. Actions alone open it without a chime.
-    ESP_LOGI(TAG, "Delivering %u scheduled item(s)", (unsigned)items.size());
-    m_delivery = Delivery::Chime;
-    m_delivery_start_ms = nowMs();
-    m_delivery_next_ms = m_delivery_start_ms;
-    if (m_delivering_reminder) {
-        AlertPlayer::getInstance().playAlert(ALERT_REMINDER);
-        m_delivery_next_ms += CHIME_MS;
-    }
+void AlarmService::queueBriefing() {
+    if (briefingLive()) return;
+    Announce::Request req;
+    req.kind = Announce::Kind::Briefing;
+    req.text = BRIEFING;
+    // The user may answer the briefing: a longer silence timeout.
+    req.followup_ms = BRIEFING_FOLLOWUP_MS;
+    m_briefing_id = m_announcer.submit(std::move(req), nowMs());
+    if (!m_briefing_id) ESP_LOGW(TAG, "Announcer full; no briefing");
+}
+
+bool AlarmService::briefingLive() const {
+    return m_briefing_id && m_announcer.live(m_briefing_id);
 }
 
 bool AlarmService::inScheduledTurn() const {
-    return nowMs() < m_sched_until_ms && VoiceAgent::active().turnsCompleted() == m_sched_turn;
+    return m_announcer.inScheduledTurn(nowMs(), VoiceAgent::active().turnsCompleted());
 }
 
-void AlarmService::startOfflineChimes() {
-    if (!m_delivering_reminder) {
-        ESP_LOGW(TAG, "Scheduled action not carried out; skipped");
-        m_delivery = Delivery::None;
-        m_delivering.clear();
-        return;
-    }
-    ESP_LOGW(TAG, "Reminder not spoken; chiming and leaving it pending");
-    m_delivery = Delivery::Offline;
-    m_chimes_left = OFFLINE_CHIMES - 1;
-    m_delivery_next_ms = nowMs() + OFFLINE_CHIME_GAP_MS;
-    m_delivering.clear();
+uint32_t AlarmService::announce(Announce::Request req) {
+    const uint32_t id = m_announcer.submit(std::move(req), nowMs());
+    if (id && m_task_handle) xTaskNotify(m_task_handle, 0, eNoAction);
+    return id;
 }
 
-uint32_t AlarmService::tickDelivery() {
-    if (m_delivery == Delivery::None) return m_reminders_due.empty() && !m_briefing_due ? 0 : 500;   // retry when free
-    // An alarm takes over; the reminders stay pending.
-    if (m_ring.state() != AlarmRing::State::Idle) {
-        ESP_LOGI(TAG, "Reminder delivery cut short by an alarm");
-        m_delivery = Delivery::None;
-        m_delivering.clear();
-        return 0;
-    }
-    const uint64_t now = nowMs();
+uint32_t AlarmService::tickAnnouncer() {
     const SystemState snap = EmbeddedSysDb::getInstance().snapshot();
-    switch (m_delivery) {
-    case Delivery::Chime: {
-        if (now < m_delivery_next_ms) break;
-        const AssistantState st = snap.assistant.session_state;
-        const bool open = st == AssistantState::StreamingUserAudio || st == AssistantState::WaitingForFollowup;
-        // Actions alone open the session without the wake chimes.
-        if (!open && !m_delivering_reminder) AssistantService::requestQuietWake();
-        // After a briefing the user may answer: a longer silence timeout.
-        const uint32_t silence_ms = m_delivering_briefing ? BRIEFING_FOLLOWUP_MS : 0;
-        if (!snap.system.wifi_connected ||
-            !(open || WakeWordEngine::getInstance().requestManualWake(silence_ms))) {
-            AssistantService::cancelQuietWake();
-            startOfflineChimes();
-            break;
-        }
-        m_sched_turn = VoiceAgent::active().turnsCompleted();
-        m_sched_until_ms = now + SPEAK_TIMEOUT_MS + SCHEDULED_TURN_MS;
-        VoiceAgent::active().sendTextTurn(m_delivery_prompt);
-        m_delivery = Delivery::Speaking;
-        m_delivery_next_ms = now + SPEAK_TIMEOUT_MS;
-        break;
+    Announce::Facts f;
+    f.now_ms = nowMs();
+    f.alarm_active = m_ring.state() != AlarmRing::State::Idle;
+    switch (snap.assistant.session_state) {
+    case AssistantState::Idle: f.session = Announce::Session::Idle; break;
+    case AssistantState::StreamingUserAudio:
+    case AssistantState::WaitingForFollowup: f.session = Announce::Session::Between; break;
+    case AssistantState::AssistantSpeaking: f.session = Announce::Session::Speaking; break;
+    default: f.session = Announce::Session::Busy; break;
     }
-    case Delivery::Speaking:
-        if (snap.assistant.session_state == AssistantState::AssistantSpeaking) {
-            ESP_LOGI(TAG, "Scheduled item spoken %llu ms after it was due", (unsigned long long)(now - m_delivery_start_ms));
-            for (int id : m_delivering) acknowledgeReminder(id);
-            m_delivering.clear();
-            m_delivery = Delivery::None;
-        } else if (now >= m_delivery_next_ms) {
-            startOfflineChimes();
-        }
+    f.online = snap.system.wifi_connected;
+    f.turns_completed = VoiceAgent::active().turnsCompleted();
+    return m_announcer.tick(f, m_announce_port);
+}
+
+void AlarmService::AnnouncePort::chime() {
+    AlertPlayer::getInstance().playAlert(ALERT_REMINDER);
+}
+
+bool AlarmService::AnnouncePort::openSession(bool quiet, uint32_t silence_ms) {
+    // Actions alone open the session without the wake chimes.
+    if (quiet) AssistantService::requestQuietWake();
+    if (WakeWordEngine::getInstance().requestManualWake(silence_ms)) return true;
+    AssistantService::cancelQuietWake();
+    return false;
+}
+
+void AlarmService::AnnouncePort::sendTurn(const std::string& prompt) {
+    VoiceAgent::active().sendTextTurn(prompt);
+}
+
+void AlarmService::AnnouncePort::settled(const Announce::Item& item) {
+    using Announce::Status;
+    const auto& r = item.req;
+    const unsigned long long after = (unsigned long long)(item.done_ms - item.queued_ms);
+    switch (item.status) {
+    case Status::Spoken:
+        ESP_LOGI(TAG, "Announcement %u (%s) spoken %llu ms after it was queued", (unsigned)item.id,
+                 Announce::kindName(r.kind), after);
+        if (r.kind == Announce::Kind::Reminder) m_svc.acknowledgeReminder(r.ref);
         break;
-    case Delivery::Offline:
-        if (now < m_delivery_next_ms) break;
-        AlertPlayer::getInstance().playAlert(ALERT_REMINDER);
-        if (--m_chimes_left <= 0) {
-            m_delivery = Delivery::None;
-        } else {
-            m_delivery_next_ms = now + OFFLINE_CHIME_GAP_MS;
-        }
+    case Status::Chimed:
+        ESP_LOGW(TAG, "Announcement %u (%s) not spoken; chimed%s", (unsigned)item.id, Announce::kindName(r.kind),
+                 r.kind == Announce::Kind::Reminder ? ", the reminder stays pending" : "");
+        break;
+    case Status::Skipped:
+        ESP_LOGW(TAG, "Announcement %u (%s) not carried out; skipped", (unsigned)item.id, Announce::kindName(r.kind));
         break;
     default:
+        ESP_LOGI(TAG, "Announcement %u (%s) %s", (unsigned)item.id, Announce::kindName(r.kind),
+                 Announce::statusName(item.status));
         break;
     }
-    if (m_delivery == Delivery::None) return m_reminders_due.empty() && !m_briefing_due ? 0 : 500;
-    if (m_delivery == Delivery::Speaking) return 250;
-    return (uint32_t)std::max<uint64_t>(m_delivery_next_ms > now ? m_delivery_next_ms - now : 0, 1);
 }
 
 uint32_t AlarmService::checkSchedule() {
@@ -1151,15 +1101,12 @@ uint32_t AlarmService::checkSchedule() {
         c.ring.briefing_auto = due.kind == 2 && due.briefing_start == 1;
         handle(c);
     }
-    deliverReminders();
-
     uint32_t wait_ms = MAX_IDLE_MS;
     if (next != 0) {
         // Just after the second it is due.
         const int64_t ms = (next - now) * 1000 - tv.tv_usec / 1000 + 20;
         wait_ms = (uint32_t)std::min<int64_t>(std::max<int64_t>(ms, 20), MAX_IDLE_MS);
     }
-    if (const uint32_t delivery_ms = tickDelivery()) wait_ms = std::min(wait_ms, delivery_ms);
     return wait_ms;
 }
 
@@ -1207,6 +1154,8 @@ void AlarmService::run() {
         if (action != AlarmRing::Action::None || m_ring.state() != before) publish();
 
         schedule_ms = checkSchedule();
+        // Also before the clock is set: agent messages don't need it.
+        if (const uint32_t announce_ms = tickAnnouncer()) schedule_ms = std::min(schedule_ms, announce_ms);
         tickBriefingMusic();
     }
 }
