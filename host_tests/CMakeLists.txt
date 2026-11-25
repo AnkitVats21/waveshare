@@ -94,6 +94,8 @@ nanobind_add_module(waveshare_host
     ../components/voice_session/src/SessionRules.cpp
     bindings/bind_keys.cpp
     ../main/app/input/KeyGesture.cpp
+    bindings/bind_announce.cpp
+    ../main/services/announce/Announcer.cpp
 )
 
 target_compile_options(waveshare_host PRIVATE -Wall -Wextra)

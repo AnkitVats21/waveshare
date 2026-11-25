@@ -23,6 +23,7 @@ host_tests/.venv/bin/pytest host_tests/tests/test_nexus_db.py -q   # one file (a
 | `test_webm_seek.py` | WebM Cues, cluster search, block timecodes, Duration |
 | `test_ogg_seek.py` | Ogg pages, header renumbering, the seek scan |
 | `test_recording_probe.py` | Length and format of recordings (Ogg, WAV) |
+| `test_announcer.py` | The Announcer: queue, batching, timing rules, offline chimes |
 
 Test data (the heads of two YouTube WebM files, two short Opus files) is in
 `tests/data/`.

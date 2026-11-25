@@ -66,6 +66,7 @@ set(srcs
             "services/alarm/AlarmRing.cpp"
             "services/alarm/AlarmSchedule.cpp"
             "services/alarm/AudioSniff.cpp"
+            "services/announce/Announcer.cpp"
             "services/weather/Weather.cpp"
             "services/weather/WeatherText.cpp"
             "services/profiles/Profiles.cpp"
