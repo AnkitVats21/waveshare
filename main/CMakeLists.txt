@@ -56,6 +56,7 @@ set(srcs
             "services/http/routes/RecordingRoutes.cpp"
             "services/http/routes/McpRoutes.cpp"
             "services/http/routes/HubRoutes.cpp"
+            "services/http/routes/AnnounceRoutes.cpp"
             "services/storage/SysDbSyncReactor.cpp"
             "services/storage/SystemDatabase.cpp"
             "services/storage/generated/SystemDb.generated.cpp"

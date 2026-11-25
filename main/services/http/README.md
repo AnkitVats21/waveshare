@@ -7,7 +7,7 @@ server itself (`Http::Server`, JSON helpers, the bundle from flash) is the
 
 | File | What |
 |---|---|
-| `HttpService` | Starts the server (112 URI handler slots, 89 used), registers the route groups |
+| `HttpService` | Starts the server (112 URI handler slots, 97 used), registers the route groups |
 | `ControlChannel` | `/api/ws`: one client at a time (a new one takes over); full state on connect, then on every relevant sysdb change (coalesced) and periodically; commands as `{"cmd": ...}`; opt-in transcript stream. Advertises `nexus.local` over mDNS. Also feeds the hub link (`HubLink`, `main/services/hub/`): the same pushes and transcript, and the hub's browsers' commands |
 | `OrbitChannel` | `/api/orbit/ws`: satellites (nexus-orbit on a PC or Pi, up to 3) that can play the music instead of the board. The board keeps the queue and sends the active satellite `orbit_play` (video id + start position) / `orbit_pause` / `orbit_resume` / `orbit_seek` / `orbit_stop`; the satellite resolves the track itself and sends `orbit_report` every second (position, state) and `orbit_event` (`track_ended`, `error`). One silent for 5 s is dropped and the song continues on the board |
 | `routes/*Routes.cpp` | One file per area, registered from `Routes.h` |
@@ -29,6 +29,7 @@ matching HTTP status.
 | Assistant | `POST /api/assistant/wake` (optional body `{"text": ...}`: sent as the person's turn), `/start`, `/stop`, `/handoff` (test: move the session to a new connection, as after a goAway), `GET /api/assistant/status` (with the active profile's name), `GET /api/assistant/transcript`, `GET/POST/DELETE /api/assistant/profiles` and `POST /api/assistant/profiles/activate` (assistant profiles; see `AssistantRoutes.cpp`) |
 | Audio | `POST /api/audio/volume`, `/tone` (`{"bass", "treble"}`, -12..+6 dB), `/mic_gain`, `/mic_mute`, `/alert` |
 | Alerts (chimes) | `GET /api/alerts`; `POST /api/alerts/<name>` (enabled, gain, source), `/<name>/upload`, `/<name>/play`, `/<name>/reset` |
+| Announce | `POST /api/announce` (`text`, `source`, `level`: info, done, needs_answer, failed, urgent; `verbatim`) → 202 `{id}`; `GET /api/announce/<id>` (status: queued, delivering, spoken, chimed, skipped, cancelled; answers at once, poll it); `DELETE /api/announce/<id>` (while queued). See `services/announce/README.md` |
 | Alarms | `GET/POST/DELETE /api/alarms`, `POST /api/alarms/*`, `GET /api/alarms/status`; `GET/POST/DELETE /api/reminders`, `POST /api/reminders/*` |
 | Files | `GET /api/files?path=` (list), `GET /api/files/download?path=` (Range requests: 206 / 416), `POST /api/files/upload?path=` (raw body), `POST /api/files/mkdir`, `POST /api/files/rename`, `DELETE /api/files?path=`. Paths go through `sd_storage::PathPolicy`; the credential files are refused |
 | Databases | `GET /api/db/<name>` (`system`, `recordings`, `music`): the raw `.ndb` file |

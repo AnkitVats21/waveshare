@@ -196,3 +196,14 @@ Recordings page or `/api/recordings/*`.
   `weather`, `OpusEngine` and `gemini_proto` in turn. Low-priority tasks on
   core 0 stall meanwhile; the alarm task saw the briefing spoken 8 s late.
   Cause not found yet.
+- **Offline announcements chime twice, not three times.** The Announcer
+  chimes every 2.5 s, but the reminder chime on this board lasts 5.3 s, so
+  the third request arrives while the second still plays and the alert
+  player drops it. The old reminder delivery had the same gap.
+- **Hub voice: the hub reads the board's `session_start` cut at 4096
+  bytes (seen 2026-11-25, nexus main `c4a5781` on a laptop).** The ~20 KB
+  setup goes as a TEXT frame without FIN plus continuation frames
+  (`HubLink::sendText`, `TEXT_FRAGMENT`), yet the hub logs "Unreadable
+  board message" with 4096 bytes and drops the link ("previous message not
+  read to completion"); the session fails and the board chimes. Cause not
+  found yet; voice backend `direct` avoids it.
