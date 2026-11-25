@@ -440,6 +440,15 @@ bool GeminiProtocol::buildSessionSetup(JsonDocument& doc, const SessionSettings&
                        "or preferences about the user from previous conversations. Use it to inform your responses:\n";
         instruction += memory;
     }
+    // The tool's description alone didn't do it: gemini-3.8-live said
+    // goodbye without calling end_session (2026-11-25).
+    if (tools::Registry* registry = toolRegistry(); registry && registry->find(tools::END_SESSION_TOOL)) {
+        if (!instruction.empty()) instruction += "\n\n";
+        instruction += "When the user wants the conversation to end (they say goodbye, bye, that's all, thanks "
+                       "that's it, stop, stop listening, never mind, go to sleep, or similar), always call the "
+                       "end_session tool, and say at most a word or two. Without it the device keeps listening. "
+                       "If they only want the music stopped, use the music tools instead.";
+    }
     if (!instruction.empty()) {
         JsonArray parts = setup["systemInstruction"]["parts"].to<JsonArray>();
         parts.add<JsonObject>()["text"] = instruction;

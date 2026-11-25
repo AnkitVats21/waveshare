@@ -56,6 +56,7 @@ public:
 
 private:
     static void onToolEvent(const tools::Event& event, void* ctx);
+    static void onUserTurn(const char* text, void* ctx);
     static void onProgressTimer(void* ctx);
     void update();
     // Called with m_mutex held: (re)arms or clears the progress display.

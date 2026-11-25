@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <atomic>
 #include <mutex>
+#include <string>
 
 #include <ArduinoJson.h>
 
@@ -35,6 +36,12 @@ public:
     using ChangeCallback = void (*)(void* ctx);
     void setChangeCallback(ChangeCallback cb, void* ctx) { m_cb_ctx = ctx; m_cb = cb; }
 
+    // Called with the person's whole turn when the model's reply to it
+    // starts (its first transcription fragment), outside the lock, on the
+    // task that appended it. Keep it short.
+    using UserTurnCallback = void (*)(const char* text, void* ctx);
+    void setUserTurnCallback(UserTurnCallback cb, void* ctx) { m_user_ctx = ctx; m_user_cb = cb; }
+
 private:
     static constexpr size_t MAX_ENTRIES = 32;
     static constexpr size_t MAX_TEXT = 1024;
@@ -50,8 +57,8 @@ private:
     };
 
     TranscriptLog() = default;
-    Entry* open(Role role);
-    bool appendLocked(Role role, const char* text, size_t len);
+    Entry* open(Role role, std::string* finished_user);
+    bool appendLocked(Role role, const char* text, size_t len, std::string* finished_user);
 
     std::mutex m_mutex;
     Entry* m_ring = nullptr;
@@ -63,5 +70,7 @@ private:
     std::atomic<bool> m_logging{true};
     ChangeCallback m_cb = nullptr;
     void* m_cb_ctx = nullptr;
+    UserTurnCallback m_user_cb = nullptr;
+    void* m_user_ctx = nullptr;
     void notify() { if (m_cb) m_cb(m_cb_ctx); }
 };

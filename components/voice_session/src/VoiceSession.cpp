@@ -1,6 +1,7 @@
 #include "voice_session/VoiceSession.h"
 #include "core_sysdb/EmbeddedSysDb.h"
 #include "esp_log.h"
+#include "gemini_live/TranscriptLog.h"
 
 static const char* TAG = "VoiceSession";
 
@@ -15,6 +16,7 @@ VoiceSession::~VoiceSession() {
 
 void VoiceSession::attach(tools::Registry& registry) {
     registry.addObserver(onToolEvent, this);
+    TranscriptLog::instance().setUserTurnCallback(onUserTurn, this);
     esp_timer_create_args_t args = {};
     args.callback = onProgressTimer;
     args.arg = this;
@@ -44,6 +46,9 @@ void VoiceSession::onToolEvent(const tools::Event& event, void* ctx) {
         std::lock_guard<std::mutex> lock(self->m_mutex);
         if (self->m_tools_running > 0) self->m_tools_running--;
         auto bump = [](uint8_t& n) { if (n < 255) ++n; };
+        if (ok && event.name && strcmp(event.name, tools::END_SESSION_TOOL) == 0) {
+            self->m_facts.end_requested = true;
+        }
         if (!event.remote && event.kind == tools::Kind::Music) {
             bump(ok ? self->m_facts.music_ok : self->m_facts.music_failed);
         } else {
@@ -51,6 +56,21 @@ void VoiceSession::onToolEvent(const tools::Event& event, void* ctx) {
         }
         self->progressChangedLocked();
     }
+    self->update();
+}
+
+// The person's whole turn, as the reply to it starts: a goodbye or "end the
+// session" ends the session after this reply, whether or not the model
+// calls end_session.
+void VoiceSession::onUserTurn(const char* text, void* ctx) {
+    if (!voice::wantsToEnd(text)) return;
+    auto* self = static_cast<VoiceSession*>(ctx);
+    {
+        std::lock_guard<std::mutex> lock(self->m_mutex);
+        if (self->m_facts.end_requested) return;
+        self->m_facts.end_requested = true;
+    }
+    ESP_LOGI(TAG, "The person asked to end: \"%.80s\"", text);
     self->update();
 }
 

@@ -16,7 +16,9 @@ TranscriptLog& TranscriptLog::instance() {
     return log;
 }
 
-TranscriptLog::Entry* TranscriptLog::open(Role role) {
+// finished_user: gets the person's turn when this model fragment is the
+// first of the reply to it; else left empty.
+TranscriptLog::Entry* TranscriptLog::open(Role role, std::string* finished_user) {
     if (!m_ring) {
         m_ring = static_cast<Entry*>(heap_caps_calloc(MAX_ENTRIES, sizeof(Entry), MALLOC_CAP_SPIRAM));
         if (!m_ring) return nullptr;
@@ -31,6 +33,9 @@ TranscriptLog::Entry* TranscriptLog::open(Role role) {
         if (!last.done) {
             last.done = true;
             last.seq = ++m_seq;
+            if (finished_user && last.role == Role::User && role == Role::Model) {
+                finished_user->assign(last.text, last.len);
+            }
         }
     }
     Entry& e = m_ring[m_next];
@@ -43,8 +48,8 @@ TranscriptLog::Entry* TranscriptLog::open(Role role) {
     return &e;
 }
 
-bool TranscriptLog::appendLocked(Role role, const char* text, size_t len) {
-    Entry* e = open(role);
+bool TranscriptLog::appendLocked(Role role, const char* text, size_t len, std::string* finished_user) {
+    Entry* e = open(role, finished_user);
     if (!e) return false;
     size_t n = std::min(len, MAX_TEXT - 1 - e->len);
     // Don't cut a multi-byte UTF-8 character in half.
@@ -59,11 +64,13 @@ bool TranscriptLog::appendLocked(Role role, const char* text, size_t len) {
 void TranscriptLog::append(Role role, const char* text, size_t len) {
     if (!text || len == 0) return;
     bool changed;
+    std::string finished;   // filled once a turn, when the reply starts
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        changed = appendLocked(role, text, len);
+        changed = appendLocked(role, text, len, m_user_cb ? &finished : nullptr);
     }
     if (changed) notify();
+    if (!finished.empty() && m_user_cb) m_user_cb(finished.c_str(), m_user_ctx);
 }
 
 void TranscriptLog::closeTurn() {

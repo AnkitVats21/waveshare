@@ -22,6 +22,13 @@ def test_hub_music_command_ends_the_session():
     assert session_decide(hub_music_done=True)[0] is True
 
 
+def test_asking_to_stop_ends_the_session():
+    # end_session succeeded ("that's all", "bye"): no follow-up window,
+    # whatever else ran in the session.
+    assert session_decide(end_requested=True)[0] is True
+    assert session_decide(tools_ok=3, music_failed=1, end_requested=True)[0] is True
+
+
 def test_failed_music_keeps_the_session_open_for_the_answer():
     assert session_decide(music_failed=1) == (False, 60000, "hold")
     # The old behaviour, as a rule.
@@ -57,3 +64,33 @@ def test_model_fallback_only_while_active_and_never_to_itself():
     assert session_pick_model("gemini-3.8-live", True, fb) == fb
     assert session_pick_model("models/gemini-3.1-flash-live-preview", True, fb) == "models/gemini-3.1-flash-live-preview"
     assert session_pick_model("gemini-3.8-live", True, "") == "gemini-3.8-live"
+
+
+from waveshare_host import session_wants_to_end as ends
+
+
+def test_goodbyes_end_the_session():
+    for text in ["Bye.", "Goodbye!", "good bye", "Bye bye", "That's all, thanks.", "that is all",
+                 "OK, that's it.", "Never mind.", "Good night", "see you", "Thanks, bye!"]:
+        assert ends(text), text
+
+
+def test_curly_apostrophe_as_transcribed():
+    assert ends("That’s all.")
+    assert ends("ok that’s it")
+
+
+def test_explicit_requests_end_anywhere():
+    for text in ["This is your skill test. This is basically end session skill. So please end the session.",
+                 "Could you stop listening now?", "Please go to sleep.", "End this conversation.",
+                 "stop the session please"]:
+        assert ends(text), text
+
+
+def test_long_turns_and_other_meanings_dont():
+    for text in ["", "What's the weather tomorrow?", "Stop the music.", "Stop",
+                 "That's all I know about it, so what's the weather like today?",
+                 "Tell Claude to say bye to the team and push the fix",
+                 "I said goodbye to my friend yesterday and then we went home",
+                 "bypass the cache", "That's alright", "itself"]:
+        assert not ends(text), text

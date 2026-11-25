@@ -414,5 +414,13 @@
       "type": "OBJECT",
       "properties": {}
     }
+  },
+  {
+    "name": "end_session",
+    "description": "Ends this conversation as soon as your reply has played: the device stops listening at once instead of waiting for more. Always call it when the person asks to stop, end, cancel, or says goodbye, that's all, never mind, or go to sleep. Say a very short goodbye, or nothing. To stop the music, use the music tools instead.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {}
+    }
   }
 ]

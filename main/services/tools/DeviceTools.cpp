@@ -282,6 +282,14 @@ tools::Answer musicStatusTool(const tools::Call&, JsonDocument& reply, void*) {
     return tools::Answer::Now;
 }
 
+// The session's end is the rules' decision (SessionRules: end_requested),
+// made from this tool's success; the tool itself only answers.
+tools::Answer endSessionTool(const tools::Call&, JsonDocument& reply, void*) {
+    reply["status"] = "success";
+    reply["message"] = "The conversation ends after your reply. Keep it to a word or two, or say nothing.";
+    return tools::Answer::Now;
+}
+
 tools::Answer deviceInfoTool(const tools::Call&, JsonDocument& reply, void*) {
     reply["status"] = "success";
     reply["ip_address"] = SystemInfo::staIp();
@@ -306,6 +314,7 @@ void registerDeviceTools(tools::Registry& registry) {
     // Questions, not commands: they don't end the session.
     registry.add({"music_status", tools::Kind::Info, musicStatusTool, nullptr});
     registry.add({"device_info", tools::Kind::Info, deviceInfoTool, nullptr});
+    registry.add({tools::END_SESSION_TOOL, tools::Kind::Device, endSessionTool, nullptr});
 }
 
 } // namespace Services

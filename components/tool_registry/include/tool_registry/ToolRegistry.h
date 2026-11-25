@@ -69,6 +69,11 @@ struct Remote {
     void* ctx = nullptr;
 };
 
+// The device tool the model calls when the person asks to stop: its success
+// ends the session after the reply (voice::SessionFacts::end_requested), and
+// the system instruction tells the model to use it (GeminiProtocol).
+constexpr const char* END_SESSION_TOOL = "end_session";
+
 struct Event {
     enum class Type : uint8_t { Started, Ended } type;
     const char* id;

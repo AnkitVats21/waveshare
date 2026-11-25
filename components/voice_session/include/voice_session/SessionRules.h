@@ -29,6 +29,7 @@ struct SessionFacts {
     uint8_t tools_ok = 0;       // other tools (board or MCP)
     uint8_t tools_failed = 0;
     bool hub_music_done = false;   // the hub ran a music command (end_after_reply)
+    bool end_requested = false;    // the person asked to end the session (end_session)
 };
 
 // The tunables. Defaults are compiled in; later they come from the settings.
@@ -46,6 +47,14 @@ struct Rules {
 };
 
 AfterReply decide(const SessionFacts& facts, const Rules& rules);
+
+// Whether the person's whole turn (Gemini's transcription of it) asks to end
+// the conversation: an explicit request anywhere ("end the session", "stop
+// listening", "go to sleep"), or a short turn (MAX_SHORT_WORDS or fewer) that
+// is a goodbye ("bye", "that's all", "never mind"). The model doesn't
+// reliably call end_session, so the device decides this itself.
+constexpr size_t MAX_SHORT_WORDS = 6;
+bool wantsToEnd(const char* text);
 
 // Why a session failed, from the close code and reason the backend saw
 // (Gemini's own, or the hub's report of it).
