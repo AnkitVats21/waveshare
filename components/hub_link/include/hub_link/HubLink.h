@@ -66,8 +66,11 @@ public:
         return m_up.load() && m_hub_voice.load() && m_hub_voice_opus.load() && s_uplink_codec.load() != 1;
     }
     // Sends a text frame; false if the link is down or the send failed. A
-    // long text goes in fragments of one message.
-    bool sendText(const std::string& text);
+    // long text goes in fragments of one message. timeout_ms bounds each
+    // frame's wait for room in the socket: a failed frame closes the link
+    // (esp_websocket_client aborts it), so a caller that can block should
+    // give a lost-segment retransmit (lwIP RTO, 1 s or more) time to land.
+    bool sendText(const std::string& text, uint32_t timeout_ms = 1000);
     // Sends a binary frame (header included); false if down or failed.
     bool sendBinary(const uint8_t* frame, size_t len, uint32_t timeout_ms);
 

@@ -200,10 +200,19 @@ Recordings page or `/api/recordings/*`.
   chimes every 2.5 s, but the reminder chime on this board lasts 5.3 s, so
   the third request arrives while the second still plays and the alert
   player drops it. The old reminder delivery had the same gap.
-- **Hub voice: the hub reads the board's `session_start` cut at 4096
-  bytes (seen 2026-11-25, nexus main `c4a5781` on a laptop).** The ~20 KB
-  setup goes as a TEXT frame without FIN plus continuation frames
-  (`HubLink::sendText`, `TEXT_FRAGMENT`), yet the hub logs "Unreadable
-  board message" with 4096 bytes and drops the link ("previous message not
-  read to completion"); the session fails and the board chimes. Cause not
-  found yet; voice backend `direct` avoids it.
+- **Fixed 2026-11-25: hub voice failed with the hub reading the board's
+  `session_start` cut at 4096 bytes.** Not a framing bug: on a lossy Wi-Fi
+  the second fragment waited over the 1 s send timeout for room in lwIP's
+  5.7 KB send buffer (one lost segment waits for a retransmit timeout of 1 s
+  or more), `esp_websocket_client` aborted the link, and coder/websocket
+  reads a clean EOF mid-message as the end of the message ("Unreadable board
+  message", 4096 bytes, then "previous message not read to completion").
+  `HubAgent` now gives each `session_start` frame 5 s
+  (`SESSION_START_TIMEOUT_MS`), and a failed fragmented send logs which frame
+  failed and after how long. Other sends keep 1 s: the reactor's state relay
+  runs under the 5 s task watchdog. Direct Gemini sessions on the same network
+  also fail with `poll_write(0)`, but differently: the mic send already
+  waits 2 s, and both failures seen came ~4 s into streaming base64 PCM
+  (~43 KB/s). The LAN is not the limit (RSSI -35, 370 KB/s board-to-laptop,
+  and the hub streams the same PCM to Gemini fine), so the cause is between
+  the board and Google (TLS on the board, or the route). Not fixed.

@@ -68,10 +68,10 @@ void HubLink::setError(const char* error) {
     m_last_error = error ? error : "";
 }
 
-bool HubLink::sendText(const std::string& text) {
+bool HubLink::sendText(const std::string& text, uint32_t timeout_ms) {
     std::lock_guard<std::mutex> lock(m_client_mutex);
     if (!m_client || !m_up.load()) return false;
-    const TickType_t timeout = pdMS_TO_TICKS(1000);
+    const TickType_t timeout = pdMS_TO_TICKS(timeout_ms);
     if (text.size() <= TEXT_FRAGMENT) {
         return esp_websocket_client_send_text(m_client, text.data(), text.size(), timeout) ==
                static_cast<int>(text.size());
@@ -79,16 +79,26 @@ bool HubLink::sendText(const std::string& text) {
     // One message in fragments (a voice session's setup is ~20 KB).
     const char* p = text.data();
     size_t left = text.size();
-    if (esp_websocket_client_send_text_partial(m_client, p, TEXT_FRAGMENT, timeout) < 0) return false;
+    // A frame that fails closes the connection, and the hub reads what came
+    // before as the whole message, cut at a fragment boundary.
+    const int64_t t0 = esp_timer_get_time();
+    auto failed = [&](const char* frame) {
+        ESP_LOGW(TAG, "%u-byte text not sent: %s frame failed at byte %u after %lld ms",
+                 (unsigned)text.size(), frame, (unsigned)(p - text.data()),
+                 (long long)((esp_timer_get_time() - t0) / 1000));
+        return false;
+    };
+    if (esp_websocket_client_send_text_partial(m_client, p, TEXT_FRAGMENT, timeout) < 0) return failed("first");
     p += TEXT_FRAGMENT;
     left -= TEXT_FRAGMENT;
     while (left > 0) {
         size_t n = std::min(left, TEXT_FRAGMENT);
-        if (esp_websocket_client_send_cont_msg(m_client, p, n, timeout) < 0) return false;
+        if (esp_websocket_client_send_cont_msg(m_client, p, n, timeout) < 0) return failed("continuation");
         p += n;
         left -= n;
     }
-    return esp_websocket_client_send_fin(m_client, timeout) >= 0;
+    if (esp_websocket_client_send_fin(m_client, timeout) < 0) return failed("fin");
+    return true;
 }
 
 bool HubLink::sendBinary(const uint8_t* frame, size_t len, uint32_t timeout_ms) {

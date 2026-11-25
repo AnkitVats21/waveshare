@@ -163,7 +163,10 @@ void HubAgent::startSession() {
     std::string out;
     serializeJson(doc, out);
 
-    if (!sendJson(out)) {
+    // This task can wait (no watchdog): the setup is ~13-20 KB, several
+    // frames through a 5.7 KB socket buffer, and one lost segment on a busy
+    // Wi-Fi stalled a frame past 1 s, which closed the link mid-message.
+    if (!sendJson(out, SESSION_START_TIMEOUT_MS)) {
         failSession("session_start not sent");
         return;
     }
@@ -219,8 +222,8 @@ void HubAgent::failSession(const char* why) {
 // VoiceAgent
 // ─────────────────────────────────────────────────────────────────────────────
 
-bool HubAgent::sendJson(const std::string& text) {
-    return HubLink::getInstance().sendText(text);
+bool HubAgent::sendJson(const std::string& text, uint32_t timeout_ms) {
+    return HubLink::getInstance().sendText(text, timeout_ms);
 }
 
 void HubAgent::sendMicAudio(const uint8_t* pcm, size_t len) {

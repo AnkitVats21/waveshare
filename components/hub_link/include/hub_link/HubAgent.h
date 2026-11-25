@@ -71,7 +71,8 @@ private:
     // A hub tool runs from reply_owed until reply audio starts after the
     // turn that called it has ended.
     bool remoteToolRunning() override;
-    bool sendJson(const std::string& text);
+    bool sendJson(const std::string& text, uint32_t timeout_ms = 1000);
+    static constexpr uint32_t SESSION_START_TIMEOUT_MS = 5000;  // per frame of the setup
     void sendPcmMicChunk(const uint8_t* pcm, size_t len);
     bool sendFrame(const uint8_t* frame, size_t len);
     void flushAccumulatorRemainderAsPcm();
