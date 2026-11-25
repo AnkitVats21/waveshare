@@ -3,6 +3,7 @@
 #include "core_sysdb/ReactorTask.h"
 #include "hal/input/ExpanderKeyInput.h"
 #include "app/input/KeyGesture.h"
+#include "app/input/PlayKey.h"
 #include <string>
 
 class MusicPlaybackService;
@@ -15,6 +16,9 @@ class AudioRecorder;
  * table. While an alarm rings or is snoozed, a press belongs to it: key 2
  * stops the alarm, the others snooze it, and nothing else runs for that press.
  * Key 1 is the chip's reset line and can't be read, so it isn't polled.
+ *
+ * Key 4's click plays or pauses music, and starts or ends a voice session
+ * when no music is playing (Input::PlayKey; a double click while paused).
  *
  * The volume keys step the board's volume, or a hub speaker's (an Orbit
  * speaker) after a long press of key 4 picks it; the ring shows the level,
@@ -62,6 +66,8 @@ private:
     void volumeDown();
     void stepVolume(int delta);
     void togglePlay();
+    void playKey();
+    void runPlayAction(Input::PlayKey::Action a);
     void nextVolumeTarget();
     void nextTrack();
     void previousTrack();
@@ -70,6 +76,7 @@ private:
     MusicPlaybackService& m_music;
     AudioRecorder& m_recorder;
     Key m_keys[KEY_COUNT];
+    Input::PlayKey m_play;   // key 4's click: music or a voice session
     std::string m_volume_target;   // a hub speaker's id; empty: the board
 
     static constexpr const char* TAG = "KeySvc";

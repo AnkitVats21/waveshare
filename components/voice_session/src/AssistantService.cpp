@@ -5,6 +5,8 @@
 #include "gemini_live/VoiceAgent.h"
 #include "core_sysdb/AppLogger.h"
 #include "core_sysdb/EmbeddedSysDb.h"
+#include "core_sysdb/BufferManager.h"
+#include "audio_core/SpeakerPlayback.h"
 #include "core_sysdb/thread_config.h"
 #include "esp_timer.h"
 #include "esp_log.h"
@@ -276,6 +278,20 @@ void AssistantService::onStateChanged(ComponentMask changed, const SystemState& 
     }
 
     maybeRestart(snap);
+}
+
+bool AssistantService::closeNow() {
+    auto& db = EmbeddedSysDb::getInstance();
+    if (db.snapshot().assistant.session_state == AssistantState::Idle) return false;
+    db.mutate([](SystemState& s) {
+        if (s.assistant.session_state != AssistantState::Idle) {
+            s.assistant.session_state = AssistantState::Closing;
+        }
+        s.audio.assistant_speaking = false;
+        s.audio.turn_complete_pending = false;
+    });
+    BufferManager::getInstance().flush(Buffers::VOICE_RX_BUF);
+    return true;
 }
 
 void AssistantService::requestRestart(uint32_t silence_ms) {

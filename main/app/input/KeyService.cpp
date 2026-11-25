@@ -6,6 +6,8 @@
 #include "media_player/MusicPlaybackService.h"
 #include "app/audio/recording/AudioRecorder.h"
 #include "app/led/LedService.h"
+#include "audio_core/WakeWordEngine.h"
+#include "voice_session/AssistantService.h"
 #include "freertos/idf_additions.h"
 #include <algorithm>
 
@@ -18,7 +20,7 @@ static constexpr int VOLUME_STEP = 5;
 const KeyService::Binding KeyService::BINDINGS[KEY_COUNT] = {
     {KeyId::KEY_2, &KeyService::stopRecording, &KeyService::startProcessedRecording, &KeyService::startStereoRecording},
     {KeyId::KEY_3, nullptr,                    &KeyService::volumeUp,                &KeyService::nextTrack},
-    {KeyId::KEY_4, nullptr,                    &KeyService::togglePlay,              &KeyService::nextVolumeTarget},
+    {KeyId::KEY_4, nullptr,                    &KeyService::playKey,                 &KeyService::nextVolumeTarget},
     {KeyId::KEY_5, nullptr,                    &KeyService::volumeDown,              &KeyService::previousTrack},
 };
 
@@ -39,6 +41,7 @@ void KeyService::run() {
     ESP_LOGI(TAG, "KeyService polling loop active.");
     while (m_running) {
         const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+        runPlayAction(m_play.tick(now_ms));   // before the keys: a pending click is still in its window
         for (size_t i = 0; i < KEY_COUNT; ++i) {
             const Event e = m_keys[i].gesture.update(m_input.isPressed(BINDINGS[i].key), now_ms);
             if (e != Event::None) handle(BINDINGS[i], m_keys[i], e);
@@ -151,6 +154,51 @@ void KeyService::nextVolumeTarget() {
 void KeyService::togglePlay() {
     ESP_LOGI(TAG, "Toggling playback");
     m_music.postCommand(MediaCmdType::TOGGLE_PLAY_PAUSE);
+}
+
+void KeyService::playKey() {
+    using Media = Input::PlayKey::Media;
+    const SystemState snap = sysdb.snapshot();
+    const AssistantState st = snap.assistant.session_state;
+    // Closing and the error cooldown count as no session: a click then
+    // starts the next one (or is refused while the engine can't wake).
+    const bool open = st != AssistantState::Idle && st != AssistantState::Closing &&
+                      st != AssistantState::ErrorCooldown;
+    Media media = Media::None;
+    switch (snap.media.state) {
+    case MediaPlaybackState::PLAYING:
+    case MediaPlaybackState::BUFFERING:
+    case MediaPlaybackState::RESOLVING:
+        media = Media::Playing;
+        break;
+    case MediaPlaybackState::PAUSED:
+        media = Media::Paused;
+        break;
+    default:
+        break;
+    }
+    runPlayAction(m_play.click(open, media, (uint32_t)(esp_timer_get_time() / 1000)));
+}
+
+void KeyService::runPlayAction(Input::PlayKey::Action a) {
+    using Action = Input::PlayKey::Action;
+    switch (a) {
+    case Action::TogglePlay:
+        togglePlay();
+        break;
+    case Action::StartSession:
+        ESP_LOGI(TAG, "Play key: starting a voice session");
+        if (!WakeWordEngine::getInstance().requestManualWake(0)) {
+            ESP_LOGW(TAG, "Play key: no session (the wake word is suppressed or a session is streaming)");
+        }
+        break;
+    case Action::EndSession:
+        ESP_LOGI(TAG, "Play key: ending the voice session");
+        AssistantService::closeNow();
+        break;
+    default:
+        break;
+    }
 }
 
 void KeyService::nextTrack() {

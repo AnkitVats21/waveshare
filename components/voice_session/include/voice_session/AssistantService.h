@@ -31,6 +31,9 @@ public:
     // chime; the ready chime says the new one listens. silence_ms: its
     // silence timeout (0 = the wake word's). From the tool handler.
     static void requestRestart(uint32_t silence_ms);
+    // Ends the session now, mid-reply too (POST /api/assistant/stop, the
+    // play key). False if there was none.
+    static bool closeNow();
 
 protected:
 

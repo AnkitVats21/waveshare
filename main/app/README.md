@@ -46,8 +46,18 @@ says what each one does:
 |---|---|---|
 | 2 | start a processed recording, or stop the active one | start a stereo recording |
 | 3 | volume up | next track |
-| 4 | play / pause | pick what the volume keys control |
+| 4 | play / pause, or start / end a voice session (below) | pick what the volume keys control |
 | 5 | volume down | previous track |
+
+**Play key.** A click of key 4 decides by what is going on (`PlayKey`,
+host-tested):
+
+| Now | Click | Double click (within 400 ms) |
+|---|---|---|
+| a voice session is open | ends it at once (paused music resumes) | |
+| music playing | pauses | |
+| music paused | resumes, after the 400 ms window | starts a voice session; the music stays paused |
+| nothing playing | starts a voice session, as the wake word does | |
 
 **Volume target.** A long press of key 4 moves the volume keys to the
 next hub speaker (an Orbit speaker, while the hub runs the music) and back

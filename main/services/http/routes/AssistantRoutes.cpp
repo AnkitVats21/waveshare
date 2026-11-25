@@ -9,6 +9,7 @@
 #include "services/storage/SystemDatabase.h"
 #include "services/profiles/Profiles.h"
 #include "core_sysdb/BufferManager.h"
+#include "voice_session/AssistantService.h"
 #include "audio_core/SpeakerPlayback.h"
 
 #include <cstdlib>
@@ -55,18 +56,7 @@ esp_err_t startHandler(httpd_req_t* req) {
 // Ends the session in any state: cuts off the reply, closes the connection
 // and goes back to waiting for the wake word (via Closing, which chimes).
 esp_err_t stopHandler(httpd_req_t* req) {
-    auto& sysdb = EmbeddedSysDb::getInstance();
-    if (sysdb.snapshot().assistant.session_state == AssistantState::Idle) {
-        return Http::sendOk(req, "No session");
-    }
-    sysdb.mutate([](SystemState& s) {
-        if (s.assistant.session_state != AssistantState::Idle) {
-            s.assistant.session_state = AssistantState::Closing;
-        }
-        s.audio.assistant_speaking = false;
-        s.audio.turn_complete_pending = false;
-    });
-    BufferManager::getInstance().flush(Buffers::VOICE_RX_BUF);
+    if (!AssistantService::closeNow()) return Http::sendOk(req, "No session");
     return Http::sendOk(req, "Session ended");
 }
 
