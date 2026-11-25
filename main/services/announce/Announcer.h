@@ -29,6 +29,13 @@ namespace Announce {
  * between turns; other agent messages wait until the session has ended.
  * Everything that may go together goes in one session.
  *
+ * Questions (Request::ask, Pluto M4): spoken like a message, then the item
+ * waits for an answer: a key (KeyService's Approval mode: hold key 4 to
+ * approve, key 2 to deny) or, unless its risk is Outward, a spoken one
+ * (answer()). Unanswered by its timeout = Timeout (the agent takes it as no).
+ * One question at a time: another waits in the queue until this one is
+ * answered.
+ *
  * Thread-safe: submit/find/cancel from any task, tick from one.
  */
 
@@ -43,7 +50,17 @@ enum class Status : uint8_t {
     Cancelled,  // cancel() while it was queued
 };
 
+// Questions: how much the answer allows. Outward (push, send, flash) is
+// approved by a key only; nothing on the network can approve it.
+enum class Risk : uint8_t { Read, Act, Outward };
+enum class Answer : uint8_t { None, Approved, Denied, Timeout, Cancelled };
+enum class By : uint8_t { None, Key, Voice };
+
 const char* kindName(Kind k);
+const char* riskName(Risk r);
+const char* answerName(Answer a);
+const char* byName(By b);
+bool parseRisk(const std::string& name, Risk& out);
 const char* levelName(Level l);
 const char* statusName(Status s);
 // False if `name` is not a level.
@@ -58,6 +75,9 @@ struct Request {
     bool verbatim = false;   // say it word for word
     int ref = 0;             // the reminder's id in system.ndb (reminders, actions)
     uint32_t followup_ms = 0;  // session silence timeout; 0 = the default
+    bool ask = false;          // a question: wait for an answer after it is spoken
+    Risk risk = Risk::Read;
+    uint32_t timeout_s = 0;    // the answer's deadline after it was spoken; 0 = ASK_DEFAULT_S
 };
 
 struct Item {
@@ -66,7 +86,17 @@ struct Item {
     Status status = Status::Queued;
     uint64_t queued_ms = 0;
     uint64_t done_ms = 0;
+    // Questions
+    Answer answer = Answer::None;
+    By by = By::None;
+    uint64_t asked_ms = 0;     // when it was spoken
+    uint64_t answered_ms = 0;
 };
+
+// A question that was spoken and waits for its answer.
+inline bool waiting(const Item& i) { return i.req.ask && i.status == Status::Spoken && i.answer == Answer::None; }
+
+enum class AnswerResult : uint8_t { Answered, NoQuestion, NeedsKey };
 
 // The session as the Announcer needs to know it.
 enum class Session : uint8_t {
@@ -107,6 +137,8 @@ public:
     static constexpr size_t MAX_TEXT = 600;
     static constexpr size_t HISTORY = 16;                 // finished items kept for find()
     static constexpr uint32_t RETRY_MS = 500;             // waiting for the device to be free
+    static constexpr uint32_t ASK_DEFAULT_S = 300;
+    static constexpr uint32_t ASK_MAX_S = 600;
 
     explicit Announcer(uint32_t first_id = 1) : m_next_id(first_id ? first_id : 1) {}
 
@@ -118,6 +150,12 @@ public:
     bool cancel(uint32_t id, uint64_t now_ms);
     // Queued or being delivered.
     bool live(uint32_t id) const;
+
+    // The question waiting for an answer, if any (one at a time).
+    bool waitingQuestion(Item& out) const;
+    // Answers the waiting question (id 0: whichever waits, as a key does).
+    // A spoken answer (By::Voice) can't answer an Outward one: NeedsKey.
+    AnswerResult answer(uint32_t id, bool approve, By by, uint64_t now_ms);
 
     // Advances deliveries; returns ms until it needs the task again, 0 if idle.
     uint32_t tick(const Facts& f, Port& port);
@@ -142,6 +180,8 @@ private:
     void offline(const Facts& f);
     void settle(uint32_t id, Status s, uint64_t now_ms);
     void prune();
+    bool questionWaiting() const;
+    void expireQuestions(uint64_t now_ms);
     uint32_t wait(const Facts& f) const;
 
     mutable std::mutex m_mutex;

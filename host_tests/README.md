@@ -25,6 +25,7 @@ host_tests/.venv/bin/pytest host_tests/tests/test_nexus_db.py -q   # one file (a
 | `test_recording_probe.py` | Length and format of recordings (Ogg, WAV) |
 | `test_announcer.py` | The Announcer: queue, batching, timing rules, offline chimes |
 | `test_play_key.py` | Key 4: music or a voice session, the double click while paused |
+| `test_key_gesture.py`, `test_key_modes.py` | Click, long press, hold; the key mode stack (fall-through, Alarm over Approval, a press staying with its mode) |
 | `test_session_rules.py` | After a reply: end or wait (music commands, `end_session`, a spoken goodbye) |
 
 Test data (the heads of two YouTube WebM files, two short Opus files) is in

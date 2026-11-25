@@ -4,6 +4,7 @@
 #include "hal/input/ExpanderKeyInput.h"
 #include "app/input/KeyGesture.h"
 #include "app/input/PlayKey.h"
+#include "app/input/KeyModes.h"
 #include <string>
 
 class MusicPlaybackService;
@@ -12,9 +13,11 @@ class AudioRecorder;
 /**
  * @brief Polls the keys and runs their actions (app/README.md, "Keys").
  *
- * Each key's gestures come from a KeyGesture; what they do is the BINDINGS
- * table. While an alarm rings or is snoozed, a press belongs to it: key 2
- * stops the alarm, the others snooze it, and nothing else runs for that press.
+ * Each key's gestures come from a KeyGesture; which action they run comes
+ * from Input::KeyModes, the mode stack (Alarm over Approval over Normal).
+ * While an alarm rings or is snoozed, the Alarm mode is on: key 2 stops the
+ * alarm, the others snooze it, and nothing else runs for that press. The
+ * Approval mode (an agent's question, Pluto M4) takes keys 2 and 4.
  * Key 1 is the chip's reset line and can't be read, so it isn't polled.
  *
  * Key 4's click plays or pauses music, and starts or ends a voice session
@@ -39,24 +42,21 @@ private:
     using KeyId = ExpanderKeyInput::KeyId;
     using Event = Input::KeyGesture::Event;
 
-    // A key's actions; nullptr for none. A down action that returns true
-    // takes the whole press: no click or long press follows it.
-    struct Binding {
-        KeyId key;
-        bool (KeyService::*down)();
-        void (KeyService::*click)();
-        void (KeyService::*longPress)();
-    };
+    using Action = Input::KeyModes::Action;
+
     static constexpr size_t KEY_COUNT = 4;   // keys 2-5
-    static const Binding BINDINGS[KEY_COUNT];
+    static const KeyId KEYS[KEY_COUNT];
 
     struct Key {
         Input::KeyGesture gesture;
-        bool taken = false;   // by the alarm or the down action, until release
+        bool taken = false;   // by a down action (the alarm, a stopped recording), until release
     };
 
-    void handle(const Binding& b, Key& k, Event e);
-    bool alarmTakes(KeyId key);
+    void handle(int n, Key& k, Event e);
+    // Runs an action; for a down action, true when it takes the whole press
+    // (no click, long press or hold follows).
+    bool run(Action a, int n);
+    void alarmKey(bool stop);
 
     // Actions
     bool stopRecording();
@@ -77,6 +77,7 @@ private:
     AudioRecorder& m_recorder;
     Key m_keys[KEY_COUNT];
     Input::PlayKey m_play;   // key 4's click: music or a voice session
+    Input::KeyModes m_modes;
     std::string m_volume_target;   // a hub speaker's id; empty: the board
 
     static constexpr const char* TAG = "KeySvc";

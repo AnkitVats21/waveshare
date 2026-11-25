@@ -19,6 +19,7 @@ namespace {
 const char* TAG = "McpService";
 
 struct McpCallJob {
+    McpService* service;
     tools::Registry* registry;
     char call_id[64];
     std::string name;
@@ -31,7 +32,7 @@ void mcpToolWorker(void* arg) {
         int64_t t0 = esp_timer_get_time();
         std::string raw_resp;
         std::string err;
-        bool ok = McpService::instance().client().callTool(job->name, job->args_json, raw_resp, &err);
+        bool ok = job->service->client().callTool(job->name, job->args_json, raw_resp, &err);
         std::string gemini_formatted;
         if (!ok) {
             ESP_LOGW(TAG, "MCP tool '%s' call failed: %s", job->name.c_str(), err.c_str());
@@ -59,7 +60,7 @@ void mcpRefreshWorker(void* arg) {
         std::string err;
         int64_t t0 = esp_timer_get_time();
         bool ok = self->refreshSync(&err);
-        ESP_LOGI(TAG, "MCP refresh completed in %lld ms: %s (%zu tools)",
+        ESP_LOGI(TAG, "MCP %s refresh completed in %lld ms: %s (%zu tools)", self->endpointName(),
                  (esp_timer_get_time() - t0) / 1000, ok ? "OK" : err.c_str(),
                  self->toolCount());
     }
@@ -69,40 +70,49 @@ void mcpRefreshWorker(void* arg) {
 } // namespace
 
 McpService& McpService::instance() {
-    static McpService s_instance;
+    static McpService s_instance(Endpoint::Tools);
     return s_instance;
 }
 
-McpService::McpService() = default;
+McpService& McpService::agent() {
+    static McpService s_agent(Endpoint::Agent);
+    return s_agent;
+}
+
+McpService::McpService(Endpoint endpoint)
+    : m_endpoint(endpoint), m_name(endpoint == Endpoint::Tools ? "tools" : "agent") {}
 McpService::~McpService() = default;
 
 void McpService::start() {
     auto settings = Services::loadSettings();
-    std::string token = credentials::mcpToken();
+    const bool agent = m_endpoint == Endpoint::Agent;
+    std::string url = agent ? settings.agent_mcp_url : settings.mcp_url;
+    std::string token = agent ? credentials::agentMcpToken() : credentials::mcpToken();
 
-    m_max_tools = settings.mcp_max_tools > 0 ? settings.mcp_max_tools : 32;
-    m_client.setEndpoint(settings.mcp_url, token);
+    // nexus-pet offers two tools.
+    m_max_tools = agent ? AGENT_MAX_TOOLS : (settings.mcp_max_tools > 0 ? settings.mcp_max_tools : 32);
+    m_client.setEndpoint(url, token);
 
-    // Periodic refresh every 30 minutes
+    // Periodic refresh: every 30 minutes for the tools server; every 5 for
+    // an agent, whose laptop comes and goes.
     esp_timer_create_args_t timer_args = {};
     timer_args.callback = [](void* arg) {
         static_cast<McpService*>(arg)->refreshAsync();
     };
     timer_args.arg = this;
-    timer_args.name = "mcp_refresh";
+    timer_args.name = agent ? "mcp_agent_ref" : "mcp_refresh";
     if (esp_timer_create(&timer_args, &m_periodic_timer) == ESP_OK) {
-        esp_timer_start_periodic(m_periodic_timer, 30ULL * 60 * 1000 * 1000);
+        esp_timer_start_periodic(m_periodic_timer, (agent ? 5ULL : 30ULL) * 60 * 1000 * 1000);
     }
 
     if (isConfigured()) {
-        ESP_LOGI(TAG, "MCP service started for endpoint: %s (max_tools: %u)",
-                 settings.mcp_url.c_str(), m_max_tools);
+        ESP_LOGI(TAG, "MCP %s server: %s (max_tools: %u)", m_name, url.c_str(), m_max_tools);
     }
 }
 
 void McpService::onWifiConnected() {
     if (isConfigured()) {
-        ESP_LOGI(TAG, "WiFi connected; refreshing MCP tools");
+        ESP_LOGI(TAG, "WiFi connected; refreshing the MCP %s server's tools", m_name);
         refreshAsync();
     }
 }
@@ -230,6 +240,7 @@ bool McpService::executeToolAsync(tools::Registry& registry, const char* call_id
     }
 
     auto* job = new McpCallJob{};
+    job->service = this;
     job->registry = &registry;
     strncpy(job->call_id, call_id, sizeof(job->call_id) - 1);
     job->name = name;
@@ -260,40 +271,52 @@ void McpService::populateGeminiDeclarations(JsonArray& functionDeclarations, con
     }
 }
 
-void McpService::registerWith(tools::Registry& registry) {
+void McpService::registerAllWith(tools::Registry& registry) {
     tools::Remote remote;
-    remote.call = [](tools::Registry& reg, const char* id, const char* name, JsonObjectConst args, void* ctx) {
+    // A name the tools server doesn't have goes to the agent's.
+    remote.call = [](tools::Registry& reg, const char* id, const char* name, JsonObjectConst args, void*) {
         std::string args_json = "{}";
         if (!args.isNull() && args.size() > 0) {
             args_json.clear();
             serializeJson(args, args_json);
         }
-        return static_cast<McpService*>(ctx)->executeToolAsync(reg, id, name, args_json);
+        return instance().executeToolAsync(reg, id, name, args_json) ||
+               agent().executeToolAsync(reg, id, name, args_json);
     };
-    remote.declare = [](JsonArray& out, const char* skip, void* ctx) {
-        static_cast<McpService*>(ctx)->populateGeminiDeclarations(out, skip);
+    remote.declare = [](JsonArray& out, const char* skip, void*) {
+        instance().populateGeminiDeclarations(out, skip);
+        agent().populateGeminiDeclarations(out, skip);
     };
     remote.kind = [](const char* name, void*) {
         if (strstr(name, "search") || strstr(name, "news")) return tools::Kind::Search;
         if (strstr(name, "weather")) return tools::Kind::Info;
         return tools::Kind::Other;
     };
-    remote.ctx = this;
+    remote.ctx = nullptr;
     registry.setRemote(remote);
 }
 
 void McpService::updateConfig(const std::string& url, uint8_t max_tools, const std::string& token) {
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_max_tools = max_tools > 0 ? max_tools : 32;
+        if (m_endpoint == Endpoint::Agent) {
+            m_max_tools = AGENT_MAX_TOOLS;
+        } else {
+            m_max_tools = max_tools > 0 ? max_tools : 32;
+        }
     }
 
     auto settings = Services::loadSettings();
-    settings.mcp_url = url;
-    settings.mcp_max_tools = m_max_tools;
-    Services::saveSettings(settings, ndb::system::Settings::F_MCP_URL | ndb::system::Settings::F_MCP_MAX_TOOLS);
-
-    credentials::setMcpToken(token);
+    if (m_endpoint == Endpoint::Agent) {
+        settings.agent_mcp_url = url;
+        Services::saveSettings(settings, ndb::system::Settings::F_AGENT_MCP_URL);
+        credentials::setAgentMcpToken(token);
+    } else {
+        settings.mcp_url = url;
+        settings.mcp_max_tools = m_max_tools;
+        Services::saveSettings(settings, ndb::system::Settings::F_MCP_URL | ndb::system::Settings::F_MCP_MAX_TOOLS);
+        credentials::setMcpToken(token);
+    }
     m_client.setEndpoint(url, token);
 
     refreshAsync();

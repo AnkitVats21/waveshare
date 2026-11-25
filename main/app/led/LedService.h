@@ -5,6 +5,8 @@
 #include "core_sysdb/led_types.h"
 #include "core_sysdb/app_types.h"
 
+#include <atomic>
+
 class LedStripManager;
 
 /**
@@ -26,6 +28,9 @@ public:
     // Shows a level (0-100) on the ring in `color` for a moment, over
     // whatever the ring shows (the volume keys). Any task.
     static void showLevel(int percent, RgbColor color);
+    // An agent's question waits for a key (Pluto M4): the ring pulses amber
+    // while the assistant is idle. Any task.
+    static void setApproval(bool on);
 
     // ReactorTask interface
     void onStateChanged(ComponentMask changed, const SystemState& snap) override;
@@ -50,6 +55,7 @@ private:
     Level m_level;
 
     static LedService* s_instance;
+    static std::atomic<bool> s_approval;
     static constexpr int64_t LEVEL_SHOW_US = 1500 * 1000;
 
     static constexpr const char* TAG = "LedSvc";

@@ -8,6 +8,7 @@
 #include "app/led/LedService.h"
 #include "audio_core/WakeWordEngine.h"
 #include "voice_session/AssistantService.h"
+#include "services/alarm/AlarmService.h"
 #include "freertos/idf_additions.h"
 #include <algorithm>
 
@@ -16,13 +17,8 @@ static auto& sysdb = EmbeddedSysDb::getInstance();
 static constexpr uint32_t POLL_MS = 20;
 static constexpr int VOLUME_STEP = 5;
 
-//                                    down                         click                                   long press
-const KeyService::Binding KeyService::BINDINGS[KEY_COUNT] = {
-    {KeyId::KEY_2, &KeyService::stopRecording, &KeyService::startProcessedRecording, &KeyService::startStereoRecording},
-    {KeyId::KEY_3, nullptr,                    &KeyService::volumeUp,                &KeyService::nextTrack},
-    {KeyId::KEY_4, nullptr,                    &KeyService::playKey,                 &KeyService::nextVolumeTarget},
-    {KeyId::KEY_5, nullptr,                    &KeyService::volumeDown,              &KeyService::previousTrack},
-};
+// Keys 2-5 in polling order; what each gesture does is in Input::KeyModes.
+const ExpanderKeyInput::KeyId KeyService::KEYS[KEY_COUNT] = {KeyId::KEY_2, KeyId::KEY_3, KeyId::KEY_4, KeyId::KEY_5};
 
 KeyService::KeyService(ExpanderKeyInput& input, MusicPlaybackService& music, AudioRecorder& recorder)
     : ReactorTask({
@@ -42,37 +38,80 @@ void KeyService::run() {
     while (m_running) {
         const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
         runPlayAction(m_play.tick(now_ms));   // before the keys: a pending click is still in its window
+        // The alarm's mode follows its state (ringing or snoozed); Approval
+        // follows an agent's question that was spoken and waits for its answer.
+        m_modes.set(Input::KeyModes::Mode::Alarm, sysdb.snapshot().alarm.state != AlarmRingState::IDLE);
+        Announce::Item question;
+        const bool asking = Services::AlarmService::getInstance().announcer().waitingQuestion(question);
+        if (asking != m_modes.on(Input::KeyModes::Mode::Approval)) {
+            ESP_LOGI(TAG, "Keys: %s", asking ? "approval mode (hold key 4 to allow, key 2 to refuse)" : "approval mode off");
+            m_modes.set(Input::KeyModes::Mode::Approval, asking);
+            LedService::setApproval(asking);
+        }
         for (size_t i = 0; i < KEY_COUNT; ++i) {
-            const Event e = m_keys[i].gesture.update(m_input.isPressed(BINDINGS[i].key), now_ms);
-            if (e != Event::None) handle(BINDINGS[i], m_keys[i], e);
+            const int n = (int)KEYS[i] + 1;
+            Key& k = m_keys[i];
+            const bool was_down = k.gesture.down();
+            const Event e = k.gesture.update(m_input.isPressed(KEYS[i]), now_ms);
+            if (e != Event::None) handle(n, k, e);
+            if (was_down && !k.gesture.down()) m_modes.release(n);
         }
         vTaskDelay(pdMS_TO_TICKS(POLL_MS));
     }
 }
 
-void KeyService::handle(const Binding& b, Key& k, Event e) {
-    const int n = (int)b.key + 1;
+void KeyService::handle(int n, Key& k, Event e) {
+    using G = Input::KeyModes::Gesture;
     if (e == Event::Down) {
-        ESP_LOGI(TAG, "Key %d pressed", n);
-        k.taken = alarmTakes(b.key) || (b.down && (this->*b.down)());
+        const Action a = m_modes.down(n);
+        ESP_LOGI(TAG, "Key %d pressed (%s)", n, Input::KeyModes::name(m_modes.owner(n)));
+        k.taken = run(a, n);
         return;
     }
     if (k.taken) return;
-    if (e == Event::Click && b.click) (this->*b.click)();
-    if (e == Event::LongPress && b.longPress) (this->*b.longPress)();
+    const G g = e == Event::Click ? G::Click : e == Event::LongPress ? G::LongPress : G::Hold;
+    run(m_modes.gesture(n, g), n);
+}
+
+bool KeyService::run(Action a, int n) {
+    switch (a) {
+    case Action::None: return false;
+    case Action::StopRecording: return stopRecording();
+    case Action::StartProcessedRecording: startProcessedRecording(); break;
+    case Action::StartStereoRecording: startStereoRecording(); break;
+    case Action::VolumeUp: volumeUp(); break;
+    case Action::VolumeDown: volumeDown(); break;
+    case Action::NextTrack: nextTrack(); break;
+    case Action::PreviousTrack: previousTrack(); break;
+    case Action::PlayKey: playKey(); break;
+    case Action::NextVolumeTarget: nextVolumeTarget(); break;
+    case Action::AlarmStop: alarmKey(true); return true;
+    case Action::AlarmSnooze: alarmKey(false); return true;
+    case Action::Approve:
+    case Action::Deny: {
+        const bool approve = a == Action::Approve;
+        const uint64_t now = (uint64_t)(esp_timer_get_time() / 1000);
+        // The question may have been answered or withdrawn mid-press.
+        if (Services::AlarmService::getInstance().announcer().answer(0, approve, Announce::By::Key, now) ==
+            Announce::AnswerResult::Answered) {
+            ESP_LOGI(TAG, "Key %d: the agent's question is %s", n, approve ? "approved" : "refused");
+        } else {
+            ESP_LOGI(TAG, "Key %d: %s, but no question is waiting", n, Input::KeyModes::name(a));
+        }
+        break;
+    }
+    }
+    return false;
 }
 
 // While an alarm rings or is snoozed, the keys belong to it: key 2 stops it,
 // any other key snoozes it.
-bool KeyService::alarmTakes(KeyId key) {
-    if (sysdb.snapshot().alarm.state == AlarmRingState::IDLE) return false;
-    const bool stop = key == KeyId::KEY_2;
-    ESP_LOGI(TAG, "Key %d: %s the alarm", (int)key + 1, stop ? "stopping" : "snoozing");
+void KeyService::alarmKey(bool stop) {
+    ESP_LOGI(TAG, "%s the alarm", stop ? "Stopping" : "Snoozing");
     sysdb.mutate([stop](SystemState& s) {
         if (stop) s.alarm.stop_requested = true;
         else s.alarm.snooze_requested = true;
     });
-    return true;
 }
 
 // ── Actions ─────────────────────────────────────────────────────────────────

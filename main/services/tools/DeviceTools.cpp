@@ -7,6 +7,7 @@
 #include "services/http/SystemInfo.h"
 #include "services/http/routes/MusicStatus.h"
 #include "media_player/MusicPlaybackService.h"
+#include "services/alarm/AlarmService.h"
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
@@ -290,6 +291,34 @@ tools::Answer endSessionTool(const tools::Call&, JsonDocument& reply, void*) {
     return tools::Answer::Now;
 }
 
+// A spoken answer to an agent's waiting question (Pluto M4). An outward one
+// needs a key: the Announcer refuses it.
+tools::Answer answerAgentTool(const tools::Call& call, JsonDocument& reply, void*) {
+    const char* answer = call.args["answer"] | "";
+    const bool approve = strcmp(answer, "approve") == 0;
+    if (!approve && strcmp(answer, "deny") != 0) {
+        reply["status"] = "error";
+        reply["message"] = "answer must be approve or deny";
+        return tools::Answer::Now;
+    }
+    const uint64_t now = (uint64_t)(esp_timer_get_time() / 1000);
+    switch (Services::AlarmService::getInstance().announcer().answer(0, approve, Announce::By::Voice, now)) {
+    case Announce::AnswerResult::Answered:
+        reply["status"] = "success";
+        reply["message"] = approve ? "Approved; the agent goes ahead." : "Refused; the agent won't do it.";
+        break;
+    case Announce::AnswerResult::NeedsKey:
+        reply["status"] = "needs_key";
+        reply["message"] = "This one needs a key: hold the play button to allow, or press the record button to refuse.";
+        break;
+    default:
+        reply["status"] = "nothing_pending";
+        reply["message"] = "No agent is waiting for an answer.";
+        break;
+    }
+    return tools::Answer::Now;
+}
+
 tools::Answer deviceInfoTool(const tools::Call&, JsonDocument& reply, void*) {
     reply["status"] = "success";
     reply["ip_address"] = SystemInfo::staIp();
@@ -315,6 +344,7 @@ void registerDeviceTools(tools::Registry& registry) {
     registry.add({"music_status", tools::Kind::Info, musicStatusTool, nullptr});
     registry.add({"device_info", tools::Kind::Info, deviceInfoTool, nullptr});
     registry.add({tools::END_SESSION_TOOL, tools::Kind::Device, endSessionTool, nullptr});
+    registry.add({"answer_agent", tools::Kind::Device, answerAgentTool, nullptr});
 }
 
 } // namespace Services

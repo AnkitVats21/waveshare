@@ -95,6 +95,7 @@ nanobind_add_module(waveshare_host
     bindings/bind_keys.cpp
     ../main/app/input/KeyGesture.cpp
     ../main/app/input/PlayKey.cpp
+    ../main/app/input/KeyModes.cpp
     bindings/bind_announce.cpp
     ../main/services/announce/Announcer.cpp
 )

@@ -1,4 +1,4 @@
-"""KeyGesture: press, click and long press from a polled key level."""
+"""KeyGesture: press, click, long press and hold from a polled key level."""
 
 import pytest
 import waveshare_host as wh
@@ -33,8 +33,22 @@ def test_tap_is_down_then_click(g):
     assert run(g, [(True, 100), (False, 40)]) == ["down", "click"]
 
 
-def test_hold_is_down_then_long_once_and_no_click(g):
-    assert run(g, [(True, 3000), (False, 40)]) == ["down", "long"]
+def test_hold_is_down_then_long_then_hold_once_and_no_click(g):
+    assert run(g, [(True, 3000), (False, 40)]) == ["down", "long", "hold"]
+
+
+def test_hold_fires_at_its_threshold():
+    g = wh.KeyGesture()
+    assert g.update(True, 0) == "down"
+    assert g.update(True, wh.LONG_PRESS_MS) == "long"
+    assert g.update(True, wh.HOLD_MS - 1) == ""
+    assert g.update(True, wh.HOLD_MS) == "hold"
+    assert g.update(True, wh.HOLD_MS + 500) == ""
+    assert g.update(False, wh.HOLD_MS + 520) == ""
+
+
+def test_long_press_released_before_hold_gives_no_hold(g):
+    assert run(g, [(True, 1000), (False, 40)]) == ["down", "long"]
 
 
 def test_long_fires_at_the_threshold_while_held(g):

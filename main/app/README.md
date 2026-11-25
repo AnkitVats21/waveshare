@@ -38,9 +38,9 @@ the follow-up window.
 ## input/ — keys
 
 `KeyService` polls keys 2-5 every 20 ms. `KeyGesture` (host-tested) turns
-each key's level into a press, a click (released before 500 ms) or a long
-press (at 500 ms, while still held); the `BINDINGS` table in `KeyService.cpp`
-says what each one does:
+each key's level into a press, a click (released before 500 ms), a long
+press (at 500 ms, while still held) and a hold (at 1.5 s). What each one
+does comes from `KeyModes` (host-tested): the Normal mode's table is
 
 | Key | Press | Long press |
 |---|---|---|
@@ -69,9 +69,21 @@ keys go back to the board. Moving the music between speakers stays a voice
 command.
 
 Volume and play/pause act on release; key 2's stop acts on the press and
-takes it (no recording starts on that release). While an alarm rings or is
-snoozed, the press belongs to the alarm: key 2 stops it, the others snooze,
-nothing else runs. Key 1 is the chip's reset line and can't be read.
+takes it (no recording starts on that release). Key 1 is the chip's reset
+line and can't be read.
+
+**Key modes.** Modes stack, top first: **Alarm** (on while an alarm rings
+or is snoozed), **Approval** (an agent's question waiting for a key, Pluto
+M4; nothing turns it on yet), **Normal**. The top mode that takes a key owns
+it; keys it doesn't take fall through. A press stays with the mode that
+owned its key when it went down, until release.
+
+| Key | Alarm | Approval | Normal |
+|---|---|---|---|
+| 2 | press: stop the alarm | click: deny | as above |
+| 3 | press: snooze | falls through (volume) | as above |
+| 4 | press: snooze | hold 1.5 s: approve (click and long press off) | as above |
+| 5 | press: snooze | falls through (volume) | as above |
 
 ## led/
 

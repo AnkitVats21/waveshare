@@ -422,5 +422,25 @@
       "type": "OBJECT",
       "properties": {}
     }
+  },
+  {
+    "name": "answer_agent",
+    "description": "Answers the yes-or-no question a coding agent (Claude, Codex) asked through the device, with the user's spoken answer. Call it only when the user answers that question. A question that needs a key can't be answered this way: then tell them to hold the play button to allow, or press the record button to refuse.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "answer": {
+          "type": "STRING",
+          "enum": [
+            "approve",
+            "deny"
+          ],
+          "description": "approve for yes, deny for no."
+        }
+      },
+      "required": [
+        "answer"
+      ]
+    }
   }
 ]

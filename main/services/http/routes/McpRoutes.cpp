@@ -8,8 +8,7 @@
 
 namespace {
 
-esp_err_t getMcpStatus(httpd_req_t* req) {
-    auto& mcp = Mcp::McpService::instance();
+esp_err_t sendStatus(httpd_req_t* req, Mcp::McpService& mcp) {
     JsonDocument doc;
 
     doc["configured"] = mcp.isConfigured();
@@ -32,14 +31,13 @@ esp_err_t getMcpStatus(httpd_req_t* req) {
     return Http::sendJson(req, 200, doc);
 }
 
-esp_err_t setMcpConfig(httpd_req_t* req) {
+esp_err_t setConfig(httpd_req_t* req, Mcp::McpService& mcp, bool agent) {
     std::string body;
     JsonDocument doc;
     if (req->content_len == 0 || !Http::readBody(req, body, 2048) || deserializeJson(doc, body)) {
         return Http::sendError(req, 400, "Invalid JSON body");
     }
 
-    auto& mcp = Mcp::McpService::instance();
     std::string url = doc["url"] | mcp.url();
     uint8_t max_tools = doc["max_tools"] | mcp.maxTools();
     
@@ -60,15 +58,14 @@ esp_err_t setMcpConfig(httpd_req_t* req) {
 
     if (!update_token) {
         // Keep existing token
-        token = credentials::mcpToken();
+        token = agent ? credentials::agentMcpToken() : credentials::mcpToken();
     }
 
     mcp.updateConfig(url, max_tools, token);
     return Http::sendOk(req, "MCP configuration updated");
 }
 
-esp_err_t refreshMcpTools(httpd_req_t* req) {
-    auto& mcp = Mcp::McpService::instance();
+esp_err_t refresh(httpd_req_t* req, Mcp::McpService& mcp) {
     if (!mcp.isConfigured()) {
         return Http::sendError(req, 400, "MCP URL not configured");
     }
@@ -76,6 +73,15 @@ esp_err_t refreshMcpTools(httpd_req_t* req) {
     mcp.refreshAsync();
     return Http::sendOk(req, "MCP refresh scheduled");
 }
+
+esp_err_t getMcpStatus(httpd_req_t* req) { return sendStatus(req, Mcp::McpService::instance()); }
+esp_err_t setMcpConfig(httpd_req_t* req) { return setConfig(req, Mcp::McpService::instance(), false); }
+esp_err_t refreshMcpTools(httpd_req_t* req) { return refresh(req, Mcp::McpService::instance()); }
+
+// Pluto standalone: the coding agent's nexus-pet MCP (agent_mcp_url).
+esp_err_t getAgentMcpStatus(httpd_req_t* req) { return sendStatus(req, Mcp::McpService::agent()); }
+esp_err_t setAgentMcpConfig(httpd_req_t* req) { return setConfig(req, Mcp::McpService::agent(), true); }
+esp_err_t refreshAgentMcpTools(httpd_req_t* req) { return refresh(req, Mcp::McpService::agent()); }
 
 } // namespace
 
@@ -85,6 +91,9 @@ void registerMcp(Http::Server& server) {
     server.on("/api/mcp", HTTP_GET, getMcpStatus);
     server.on("/api/mcp", HTTP_POST, setMcpConfig);
     server.on("/api/mcp/refresh", HTTP_POST, refreshMcpTools);
+    server.on("/api/mcp/agent", HTTP_GET, getAgentMcpStatus);
+    server.on("/api/mcp/agent", HTTP_POST, setAgentMcpConfig);
+    server.on("/api/mcp/agent/refresh", HTTP_POST, refreshAgentMcpTools);
 }
 
 } // namespace Routes

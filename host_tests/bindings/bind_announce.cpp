@@ -97,12 +97,51 @@ void init_announce(nb::module_& m) {
         .def("set_open_ok", [](Harness& h, bool ok) { h.port.open_ok = ok; })
         .def("in_scheduled_turn", [](Harness& h, uint64_t now, uint32_t turns) { return h.a.inScheduledTurn(now, turns); })
         .def("scheduled_turn", [](Harness& h) { return h.a.scheduledTurn(); })
-        .def("delivering", [](Harness& h) { return h.a.delivering(); });
+        .def("delivering", [](Harness& h) { return h.a.delivering(); })
+        // Questions: ask(text, risk, timeout_s, source, now) -> id;
+        // answer(id or 0, approve, by "key"/"voice", now) -> "answered", "no_question", "needs_key";
+        // question(id) -> (answer, by) or None; waiting() -> id of the waiting question or 0.
+        .def("ask",
+             [](Harness& h, const std::string& text, const std::string& risk, uint32_t timeout_s,
+                const std::string& source, uint64_t now) {
+                 Request r;
+                 r.kind = Kind::Agent;
+                 r.level = Level::NeedsAnswer;
+                 r.text = text;
+                 r.source = source;
+                 r.ask = true;
+                 if (!parseRisk(risk, r.risk)) throw nb::value_error("bad risk");
+                 r.timeout_s = timeout_s;
+                 return h.a.submit(std::move(r), now);
+             },
+             nb::arg("text"), nb::arg("risk") = "read", nb::arg("timeout_s") = 0, nb::arg("source") = "Claude",
+             nb::arg("now") = 0)
+        .def("answer",
+             [](Harness& h, uint32_t id, bool approve, const std::string& by, uint64_t now) {
+                 switch (h.a.answer(id, approve, by == "voice" ? By::Voice : By::Key, now)) {
+                 case AnswerResult::Answered: return std::string("answered");
+                 case AnswerResult::NeedsKey: return std::string("needs_key");
+                 default: return std::string("no_question");
+                 }
+             },
+             nb::arg("id"), nb::arg("approve"), nb::arg("by") = "key", nb::arg("now") = 0)
+        .def("question",
+             [](Harness& h, uint32_t id) -> std::optional<std::vector<std::string>> {
+                 Item i;
+                 if (!h.a.find(id, i)) return std::nullopt;
+                 return std::vector<std::string>{answerName(i.answer), byName(i.by)};
+             })
+        .def("waiting", [](Harness& h) -> uint32_t {
+            Item i;
+            return h.a.waitingQuestion(i) ? i.id : 0;
+        });
     m.attr("ANNOUNCE_CHIME_MS") = Announcer::CHIME_MS;
     m.attr("ANNOUNCE_SPEAK_TIMEOUT_MS") = Announcer::SPEAK_TIMEOUT_MS;
     m.attr("ANNOUNCE_SCHEDULED_TURN_MS") = Announcer::SCHEDULED_TURN_MS;
     m.attr("ANNOUNCE_OFFLINE_GAP_MS") = Announcer::OFFLINE_CHIME_GAP_MS;
     m.attr("ANNOUNCE_MAX_QUEUED") = Announcer::MAX_QUEUED;
     m.attr("ANNOUNCE_MAX_TEXT") = Announcer::MAX_TEXT;
+    m.attr("ANNOUNCE_ASK_DEFAULT_S") = Announcer::ASK_DEFAULT_S;
+    m.attr("ANNOUNCE_ASK_MAX_S") = Announcer::ASK_MAX_S;
     m.attr("ANNOUNCE_HISTORY") = Announcer::HISTORY;
 }

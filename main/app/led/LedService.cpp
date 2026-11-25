@@ -37,6 +37,13 @@ LedService::LedService(LedStripManager& leds)
 
 LedService* LedService::s_instance = nullptr;
 
+std::atomic<bool> LedService::s_approval{false};
+
+void LedService::setApproval(bool on) {
+    s_approval = on;
+    if (s_instance) if (TaskHandle_t t = s_instance->getHandle()) xTaskNotify(t, 0, eNoAction);
+}
+
 void LedService::showLevel(int percent, RgbColor color) {
     LedService* self = s_instance;
     if (!self || !self->m_cmd_mutex) return;
@@ -178,6 +185,22 @@ void LedService::run() {
             last_mode = LedMode::OFF;   // redraw the normal state afterwards
             uint32_t bits = 0;
             if (xTaskNotifyWait(0, 0xFFFFFFFF, &bits, pdMS_TO_TICKS(50)) == pdTRUE && bits) {
+                m_last_changed = bits;
+                onStateChanged(bits, EmbeddedSysDb::getInstance().snapshot());
+            }
+            continue;
+        }
+
+        // An agent's question waits for a key: amber pulse while nothing else
+        // goes on (a session shows its own state).
+        if (s_approval && EmbeddedSysDb::getInstance().snapshot().assistant.visual_state == AssistantVisualState::Idle) {
+            const float phase = (float)((esp_timer_get_time() / 1000) % 2000) / 2000.0f;
+            const float k = 0.15f + 0.85f * (phase < 0.5f ? phase * 2 : (1 - phase) * 2);
+            m_leds.setAll((uint8_t)(255 * k), (uint8_t)(110 * k), 0);
+            m_leds.refresh();
+            last_mode = LedMode::OFF;   // redraw the normal state afterwards
+            uint32_t bits = 0;
+            if (xTaskNotifyWait(0, 0xFFFFFFFF, &bits, pdMS_TO_TICKS(40)) == pdTRUE && bits) {
                 m_last_changed = bits;
                 onStateChanged(bits, EmbeddedSysDb::getInstance().snapshot());
             }

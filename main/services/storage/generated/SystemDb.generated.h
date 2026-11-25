@@ -13,7 +13,7 @@ struct SystemState;
 
 namespace ndb::system {
 
-constexpr uint32_t SCHEMA_HASH = 0xB5E9FCB7u;
+constexpr uint32_t SCHEMA_HASH = 0x6D72D976u;
 
 // Collection 'state' (id 1, key: string, cached).
 struct SavedState {
@@ -71,16 +71,17 @@ struct Settings {
         F_WEB_SEARCH = 1ull << 16,
         F_MCP_URL = 1ull << 17,
         F_MCP_MAX_TOOLS = 1ull << 18,
-        F_BRIEFING_MUSIC = 1ull << 19,
-        F_BRIEFING_DUCK = 1ull << 20,
-        F_HUB_URL = 1ull << 21,
-        F_VOICE_BACKEND = 1ull << 22,
-        F_MUSIC_CONTROL = 1ull << 23,
-        F_UPLINK_CODEC = 1ull << 24,
-        F_UPLINK_OPUS_KBPS = 1ull << 25,
-        F_UPLINK_OPUS_COMPLEXITY = 1ull << 26,
-        F_ACTIVE_PROFILE = 1ull << 27,
-        F_ALL = 0xFFFFFFFull,
+        F_AGENT_MCP_URL = 1ull << 19,
+        F_BRIEFING_MUSIC = 1ull << 20,
+        F_BRIEFING_DUCK = 1ull << 21,
+        F_HUB_URL = 1ull << 22,
+        F_VOICE_BACKEND = 1ull << 23,
+        F_MUSIC_CONTROL = 1ull << 24,
+        F_UPLINK_CODEC = 1ull << 25,
+        F_UPLINK_OPUS_KBPS = 1ull << 26,
+        F_UPLINK_OPUS_COMPLEXITY = 1ull << 27,
+        F_ACTIVE_PROFILE = 1ull << 28,
+        F_ALL = 0x1FFFFFFFull,
     };
 
     std::string timezone = "UTC";
@@ -102,6 +103,7 @@ struct Settings {
     bool web_search = false;
     std::string mcp_url{};
     uint8_t mcp_max_tools = 32;
+    std::string agent_mcp_url{};
     std::string briefing_music{};
     uint8_t briefing_duck = 20;
     std::string hub_url{};

@@ -199,7 +199,7 @@ extern "C" void app_main(void) {
     Services::registerAlarmTools(tool_registry);
     Services::Weather::registerTool(tool_registry);
     Services::Profiles::registerTool(tool_registry);
-    Mcp::McpService::instance().registerWith(tool_registry);
+    Mcp::McpService::registerAllWith(tool_registry);
     VoiceAgent::setToolRegistry(&tool_registry);
     voice_session.attach(tool_registry);
 #if CONFIG_WAVESHARE_VOICE_HUB
@@ -224,6 +224,7 @@ extern "C" void app_main(void) {
     // tones play until each one is ready.
     Services::AlertLibrary::getInstance().start();
     Mcp::McpService::instance().start();
+    Mcp::McpService::agent().start();
     assistant_svc.begin(voice_session);
     NexusPlayer::getInstance().begin();
     // Songs are looked up through the MCP server, with the board's own

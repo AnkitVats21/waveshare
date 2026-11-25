@@ -18,6 +18,9 @@ std::string mcpToken();  // empty if none is stored
 bool hasMcpToken();
 bool setMcpToken(const std::string& token);  // "" erases it
 
+std::string agentMcpToken();  // Pluto standalone: nexus-pet's MCP; empty if none
+bool setAgentMcpToken(const std::string& token);  // "" erases it
+
 std::string hubToken();  // empty if none is stored
 bool setHubToken(const std::string& token);  // "" erases it
 

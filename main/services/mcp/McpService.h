@@ -15,9 +15,18 @@
 
 namespace Mcp {
 
+// One MCP server the board's Gemini gets tools from. Two exist: the tools
+// server (mcp_url: nexus-mcp's news, weather, music lookup) and, for Pluto
+// standalone, a coding agent's nexus-pet (agent_mcp_url: tell_agent,
+// agent_status). Both feed the registry's remote tools (registerAllWith).
 class McpService {
 public:
-    static McpService& instance();
+    enum class Endpoint { Tools, Agent };
+
+    static McpService& instance();  // the tools server (mcp_url)
+    static McpService& agent();     // nexus-pet (agent_mcp_url)
+    // Makes both servers' tools the registry's remote tools.
+    static void registerAllWith(tools::Registry& registry);
 
     void start();
     void onWifiConnected();
@@ -40,10 +49,6 @@ public:
     bool executeToolAsync(tools::Registry& registry, const char* call_id, const std::string& name,
                           const std::string& args_json);
 
-    // The server's tools become the registry's remote tools: called for any
-    // name no feature registered, and declared after the board's own.
-    void registerWith(tools::Registry& registry);
-
     // Calls a device-only tool (one the server marks _meta "nexus/device_only")
     // and blocks for its structuredContent. False, with the reason, when MCP
     // is not configured, the call fails, or the tool reports an error.
@@ -55,13 +60,18 @@ public:
     void updateConfig(const std::string& url, uint8_t max_tools, const std::string& token);
 
     McpClient& client() { return m_client; }
+    const char* endpointName() const { return m_name; }
+
+    static constexpr uint8_t AGENT_MAX_TOOLS = 8;
 
 private:
-    McpService();
+    explicit McpService(Endpoint endpoint);
     ~McpService();
     McpService(const McpService&) = delete;
     McpService& operator=(const McpService&) = delete;
 
+    const Endpoint m_endpoint;
+    const char* m_name;  // for the logs
     mutable std::mutex m_mutex;
     McpClient m_client;
     uint8_t m_max_tools = 32;

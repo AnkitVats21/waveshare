@@ -27,6 +27,7 @@ set(srcs
             "app/audio/recording/RecordingProbe.cpp"
             "app/input/KeyGesture.cpp"
             "app/input/PlayKey.cpp"
+            "app/input/KeyModes.cpp"
             "app/input/KeyService.cpp"
 
             # Event and LED Services

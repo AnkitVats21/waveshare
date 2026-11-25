@@ -285,3 +285,113 @@ def test_next_item_waits_for_offline_chimes(a):
         a.tick(CHIME + k * GAP)
     a.tick(CHIME + 2 * GAP + 1)
     assert a.status(j) == "delivering"
+
+
+# ── Questions (Pluto M4) ─────────────────────────────────────────────────────
+
+def ask_and_speak(a, text="Push the fix to origin?", risk="outward", timeout_s=0, t=0):
+    """Asks, delivers, and lets Gemini start speaking; returns the id, the turn, the time."""
+    i = a.ask(text, risk=risk, timeout_s=timeout_s, now=t)
+    ev, t = deliver(a, t)
+    a.tick(t + 100, session="speaking")
+    return i, turns(ev)[0], t + 100
+
+
+def test_a_question_waits_for_its_answer_after_it_is_spoken(a):
+    i = a.ask("Push the fix?", risk="outward")
+    assert a.waiting() == 0                       # not asked yet: a key press now doesn't count
+    assert a.answer(0, True) == "no_question"
+    ev, t = deliver(a)
+    assert a.waiting() == 0                       # sent, not yet spoken
+    a.tick(t + 100, session="speaking")
+    assert a.status(i) == "spoken" and a.waiting() == i
+    assert a.question(i) == ["", ""]
+    assert a.answer(0, True, by="key") == "answered"
+    assert a.question(i) == ["approved", "key"] and a.waiting() == 0
+
+
+def test_the_prompt_says_how_to_answer(a):
+    _, turn, _ = ask_and_speak(a, risk="outward")
+    assert "[from Claude, a question that needs a key] Push the fix to origin?" in turn
+    assert "hold the play button" in turn and "a spoken yes doesn't count" in turn
+    b = wh.Announcer()
+    _, turn, _ = ask_and_speak(b, "Run the slow tests too?", risk="read")
+    assert "[from Claude, a question] Run the slow tests too?" in turn
+    assert "answer_agent" in turn
+
+
+def test_an_outward_question_is_not_approved_by_voice(a):
+    i, _, _ = ask_and_speak(a, risk="outward")
+    assert a.answer(i, True, by="voice") == "needs_key"
+    assert a.waiting() == i
+    assert a.answer(i, False, by="key") == "answered"
+    assert a.question(i) == ["denied", "key"]
+
+
+def test_a_read_question_takes_a_spoken_answer(a):
+    i, _, _ = ask_and_speak(a, risk="read")
+    assert a.answer(i, True, by="voice") == "answered"
+    assert a.question(i) == ["approved", "voice"]
+    assert a.answer(i, False, by="voice") == "no_question"   # answered once
+
+
+def test_an_unanswered_question_times_out(a):
+    i, _, t = ask_and_speak(a, risk="act", timeout_s=30)
+    assert a.tick(t + 1000) > 0                   # keeps the task ticking for the timeout
+    assert a.waiting() == i
+    a.tick(t + 30_000)
+    assert a.question(i)[0] == "timeout" and a.waiting() == 0
+    assert a.tick(t + 31_000) == 0
+
+
+def test_the_timeout_is_bounded(a):
+    i, _, t = ask_and_speak(a, timeout_s=100_000)
+    a.tick(t + wh.ANNOUNCE_ASK_MAX_S * 1000 - 1)
+    assert a.waiting() == i
+    a.tick(t + wh.ANNOUNCE_ASK_MAX_S * 1000)
+    assert a.question(i)[0] == "timeout"
+
+
+def test_one_question_at_a_time(a):
+    i, _, t = ask_and_speak(a, "First?")
+    j = a.ask("Second?", now=t)
+    a.tick(t + 10)
+    a.tick(t + 10 + CHIME)
+    assert a.status(j) == "queued"                 # waits behind the open question
+    a.answer(i, True)
+    ev, t2 = deliver(a, t + 5000)
+    assert "Second?" in turns(ev)[0]
+
+
+def test_a_message_still_goes_while_a_question_waits(a):
+    i, _, t = ask_and_speak(a, "First?")
+    m = a.submit("agent", "Tests pass", level="done", source="Claude")
+    ev, _ = deliver(a, t + 10)
+    assert "Tests pass" in turns(ev)[0] and a.waiting() == i
+
+
+def test_cancelling_a_waiting_question(a):
+    i, _, _ = ask_and_speak(a)
+    assert a.cancel(i)
+    assert a.question(i)[0] == "cancelled" and a.waiting() == 0
+
+
+def test_a_chimed_question_never_waits(a):
+    i = a.ask("Push?", risk="outward")
+    a.tick(0, online=False)
+    a.tick(CHIME, online=False)
+    assert a.status(i) == "chimed" and a.waiting() == 0
+
+
+def test_a_waiting_question_is_not_pruned(a):
+    i, _, t = ask_and_speak(a)
+    for n in range(wh.ANNOUNCE_MAX_QUEUED):
+        a.submit("agent", f"m{n}", now=t)
+    for k in range(3):
+        deliver(a, t + 10 + k * 10_000)
+        a.tick(t + 10 + k * 10_000 + CHIME + 100, session="speaking")
+    for n in range(20):
+        a.submit("agent", f"x{n}", now=t)
+        deliver(a, t + 100_000 + n * 10_000)
+        a.tick(t + 100_000 + n * 10_000 + CHIME + 100, session="speaking")
+    assert a.waiting() == i

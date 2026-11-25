@@ -56,6 +56,7 @@ void AppController::onStateChanged(ComponentMask changed, const SystemState& sna
             // Syncs now if the clock is not set; retries with backoff on failure.
             Services::TimeSyncHelper::instance().onWifiConnected();
             Mcp::McpService::instance().onWifiConnected();
+            Mcp::McpService::agent().onWifiConnected();
         }
 
         // if (wifi_ok && !m_wifi_connected) {
