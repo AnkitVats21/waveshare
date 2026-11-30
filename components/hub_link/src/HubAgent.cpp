@@ -1,5 +1,6 @@
 #include "hub_link/HubAgent.h"
 #include "voice_session/VoiceSession.h"
+#include "voice_session/AssistantService.h"
 
 #include "hub_link/HubLink.h"
 #include "hub_link/UplinkFraming.h"
@@ -583,6 +584,15 @@ void HubAgent::handleMessage(const std::string& text) {
             TranscriptLog::instance().append(user ? TranscriptLog::Role::User : TranscriptLog::Role::Model,
                                              t, strlen(t));
         }
+    } else if (strcmp(type, "line_open") == 0) {
+        // The voice line to the PC opened (hub: pkg/hub/line.go): the mic
+        // goes there, and the session stays open however quiet it is.
+        LOGI_NET("The voice line is open.");
+        AssistantService::setLine(true);
+    } else if (strcmp(type, "line_close") == 0) {
+        LOGI_NET("The voice line closed (%s).", doc["reason"] | "");
+        AssistantService::setLine(false);
+        AssistantService::closeNow();
     } else if (strcmp(type, "end_after_reply") == 0) {
         // A music command ran on the hub: voice_session decides what
         // follows (today: close once the reply has played, as in direct

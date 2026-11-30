@@ -419,6 +419,7 @@ void AssistantService::executeTransition(AssistantState newState, const SystemSt
             micEnabled = false;
             connectRequested = false;
             VoiceAgent::active().endSession();
+            setLine(false);
             // Voice that started without a turnComplete to end it (reply audio
             // racing the close) would leave the orchestrator "speaking": the mic
             // stays muted in every later session and paused music stays paused.
@@ -474,7 +475,8 @@ void AssistantService::executeTransition(AssistantState newState, const SystemSt
             micEnabled = false;
             connectRequested = false;
             if (m_idle_timer) {
-                const uint64_t window_us = uint64_t(m_session ? m_session->decision().window_ms : 60000) * 1000;
+                const uint64_t window_us = lineOpen() ? 24ULL * 3600 * 1000000
+                    : uint64_t(m_session ? m_session->decision().window_ms : 60000) * 1000;
                 esp_timer_start_once(m_idle_timer, window_us);
             }
             break;

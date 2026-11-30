@@ -31,6 +31,12 @@ public:
     // chime; the ready chime says the new one listens. silence_ms: its
     // silence timeout (0 = the wake word's). From the tool handler.
     static void requestRestart(uint32_t silence_ms);
+    // The voice line is open (the hub sends line_open): the mic goes to a
+    // PC that decides what is for Claude, so the session never ends on
+    // silence or on sound without words, and the follow-up window is
+    // unbounded. Ends with line_close, the session ending, or going idle.
+    static void setLine(bool open) { s_line_open = open; }
+    static bool lineOpen() { return s_line_open.load(); }
     // Ends the session now, mid-reply too (POST /api/assistant/stop, the
     // play key). False if there was none.
     static bool closeNow();
@@ -65,6 +71,7 @@ private:
     int64_t m_wake_us = 0;   // when the current session was woken
     bool m_quiet_session = false;   // this session started quiet (requestQuietWake)
     static constexpr int64_t QUIET_WAKE_US = 3 * 1000 * 1000;
+    static inline std::atomic<bool> s_line_open{false};
     static inline std::atomic<int64_t> s_quiet_wake_us{0};
     static inline std::atomic<int64_t> s_listening_us{0};
     // requestRestart: the silence timeout, -1 = none asked. m_restarting from

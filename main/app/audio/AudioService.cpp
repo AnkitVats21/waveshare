@@ -182,6 +182,7 @@ void AudioService::onWakeWord(uint8_t channel) {
 }
 
 bool AudioService::mayEndOnSilence() {
+    if (AssistantService::lineOpen()) return false;   // the line is mostly silence
     auto snap = sysdb.snapshot();
     // The silence counted from the wake; a cold connection can take 2 s of
     // it. Hold until the person has had a moment to speak after the ready
@@ -247,6 +248,7 @@ void AudioService::onSpeechDetected() {
 }
 
 bool AudioService::mustEndOnSpeech() {
+    if (AssistantService::lineOpen()) return false;   // the PC decides what is for Claude
     const int64_t now_ms = esp_timer_get_time() / 1000;
     if (!m_guard.dueForCheck(now_ms)) return false;
     auto snap = sysdb.snapshot();
