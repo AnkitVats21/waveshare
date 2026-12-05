@@ -58,6 +58,10 @@ database system path="/sdcard/db/system.ndb" flush=every_commit sysdb_include="c
         // boot from gemini_voice and gemini_system_prompt, which then mirror
         // the active profile so older firmware keeps the persona).
         field active_profile:       u16            tag=28
+        // The relay role (RelayLink): lend a datacenter hub this board's
+        // connection for YouTube, e.g. "wss://hub.wiztex.in/hub/relay"; its
+        // token is relay_token (NVS). "" = off.
+        field relay_url:            string         tag=30
     }
 
     // One document per assistant profile (persona), keyed by its id as a

@@ -4,7 +4,8 @@
 set(hub_srcs)
 if(CONFIG_WAVESHARE_VOICE_HUB)
     set(hub_srcs "src/HubLink.cpp" "src/HubAgent.cpp" "src/HubMusic.cpp"
-                 "src/UplinkFraming.cpp" "src/UplinkEncoder.cpp")
+                 "src/UplinkFraming.cpp" "src/UplinkEncoder.cpp"
+                 "src/RelayPolicy.cpp" "src/RelayLink.cpp")
 endif()
 
 idf_component_register(
@@ -27,4 +28,5 @@ idf_component_register(
         freertos
         log
         heap
+        lwip
 )

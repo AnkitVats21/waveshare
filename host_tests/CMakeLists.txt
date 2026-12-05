@@ -98,6 +98,8 @@ nanobind_add_module(waveshare_host
     ../main/app/input/KeyModes.cpp
     bindings/bind_announce.cpp
     ../main/services/announce/Announcer.cpp
+    bindings/bind_relay.cpp
+    ../components/hub_link/src/RelayPolicy.cpp
 )
 
 target_compile_options(waveshare_host PRIVATE -Wall -Wextra)

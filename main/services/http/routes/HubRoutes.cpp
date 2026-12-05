@@ -5,6 +5,7 @@
 #if CONFIG_WAVESHARE_VOICE_HUB
 #include "hub_link/HubAgent.h"
 #include "hub_link/HubLink.h"
+#include "hub_link/RelayLink.h"
 #endif
 
 #include <ArduinoJson.h>
@@ -150,6 +151,59 @@ esp_err_t setHubConfig(httpd_req_t* req) {
     return Http::sendOk(req, "Hub configuration updated");
 }
 
+// GET /api/relay: the relay role (RelayLink), lending a datacenter hub this
+// board's connection for YouTube.
+esp_err_t getRelayStatus(httpd_req_t* req) {
+    JsonDocument doc;
+    doc["configured_url"] = Services::loadSettings().relay_url;
+    doc["has_token"] = !credentials::relayToken().empty();
+#if CONFIG_WAVESHARE_VOICE_HUB
+    auto s = Services::RelayLink::getInstance().status();
+    doc["compiled"] = true;
+    doc["enabled"] = s.enabled;
+    doc["up"] = s.up;
+    doc["connected"] = s.connected;
+    doc["last_error"] = s.last_error;
+    doc["streams"] = s.streams;
+    doc["opened"] = s.opened;
+    doc["refused"] = s.refused;
+    doc["bytes_up"] = s.bytes_up;
+    doc["bytes_down"] = s.bytes_down;
+#else
+    doc["compiled"] = false;
+#endif
+    return Http::sendJson(req, 200, doc);
+}
+
+// POST /api/relay {"url"?, "token"?}: "" clears either (url "" turns the
+// relay off; it must start with ws:// or wss://). The token is never sent
+// back. Either one reconnects.
+esp_err_t setRelayConfig(httpd_req_t* req) {
+    std::string body;
+    JsonDocument doc;
+    if (req->content_len == 0 || !Http::readBody(req, body, 1024) || deserializeJson(doc, body)) {
+        return Http::sendError(req, 400, "Invalid JSON body");
+    }
+    if (doc["url"].is<const char*>()) {
+        const char* url = doc["url"];
+        if (url[0] != '\0' && strncmp(url, "ws://", 5) != 0 && strncmp(url, "wss://", 6) != 0) {
+            return Http::sendError(req, 400, "url must start with ws:// or wss://");
+        }
+        auto settings = Services::loadSettings();
+        settings.relay_url = url;
+        if (!Services::saveSettings(settings, ndb::system::Settings::F_RELAY_URL)) {
+            return Http::sendError(req, 500, "Could not save the URL");
+        }
+    }
+    if (doc["token"].is<const char*>() && !credentials::setRelayToken(doc["token"].as<const char*>())) {
+        return Http::sendError(req, 500, "Could not save the token");
+    }
+#if CONFIG_WAVESHARE_VOICE_HUB
+    Services::RelayLink::getInstance().reconfigure();
+#endif
+    return Http::sendOk(req, "Relay configuration updated");
+}
+
 } // namespace
 
 namespace Routes {
@@ -157,6 +211,8 @@ namespace Routes {
 void registerHub(Http::Server& server) {
     server.on("/api/hub", HTTP_GET, getHubStatus);
     server.on("/api/hub", HTTP_POST, setHubConfig);
+    server.on("/api/relay", HTTP_GET, getRelayStatus);
+    server.on("/api/relay", HTTP_POST, setRelayConfig);
 }
 
 } // namespace Routes

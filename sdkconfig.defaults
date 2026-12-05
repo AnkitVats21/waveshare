@@ -93,6 +93,9 @@ CONFIG_MDNS_MEMORY_ALLOC_SPIRAM=y
 # KB/s with audio running) used this window; the buffered segments are
 # lwIP buffers in PSRAM (L2_TO_L3_COPY below).
 CONFIG_LWIP_TCP_WND_DEFAULT=32768
+# Bytes a TCP connection may have in flight (the default, 5760, held the
+# relay to ~40 KB/s at a 135 ms round trip). Filled only while sending.
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
 
 # Copy each received frame out of the Wi-Fi driver's buffer into an lwIP

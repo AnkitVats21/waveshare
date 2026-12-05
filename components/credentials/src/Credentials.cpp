@@ -16,6 +16,7 @@ constexpr const char* CREDS_NS = "creds";
 constexpr const char* GEMINI_KEY = "gemini_api_key";
 constexpr const char* MCP_TOKEN_KEY = "mcp_token";
 constexpr const char* HUB_TOKEN_KEY = "hub_token";
+constexpr const char* RELAY_TOKEN_KEY = "relay_token";
 constexpr const char* AGENT_MCP_TOKEN_KEY = "agent_mcp_tok"; // NVS keys: max 15 characters
 constexpr const char* WIFI_NS = "wifi_store";
 
@@ -188,6 +189,14 @@ std::string hubToken() {
 
 bool setHubToken(const std::string& token) {
     return setOrErase(HUB_TOKEN_KEY, token);
+}
+
+std::string relayToken() {
+    return readString(CREDS_NS, RELAY_TOKEN_KEY);
+}
+
+bool setRelayToken(const std::string& token) {
+    return setOrErase(RELAY_TOKEN_KEY, token);
 }
 
 bool loadWifi(Wifi& out) {

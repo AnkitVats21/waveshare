@@ -6,6 +6,7 @@
 //   creds/gemini_api_key          Gemini API key
 //   creds/mcp_token               MCP server bearer token
 //   creds/hub_token               shared secret for the hub link (HubLink)
+//   creds/relay_token             the relay hub's token (RelayLink)
 //   wifi_store/ssid, /password    station credentials
 // Values are never logged.
 namespace credentials {
@@ -23,6 +24,9 @@ bool setAgentMcpToken(const std::string& token);  // "" erases it
 
 std::string hubToken();  // empty if none is stored
 bool setHubToken(const std::string& token);  // "" erases it
+
+std::string relayToken();  // empty if none is stored
+bool setRelayToken(const std::string& token);  // "" erases it
 
 struct Wifi {
     std::string ssid;

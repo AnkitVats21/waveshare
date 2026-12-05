@@ -41,6 +41,7 @@
 #include "hub_link/HubAgent.h"
 #include "hub_link/HubLink.h"
 #include "hub_link/HubMusic.h"
+#include "hub_link/RelayLink.h"
 #endif
 #include "services/http/OrbitChannel.h"
 #include "services/mcp/McpTrackSource.h"
@@ -280,6 +281,9 @@ extern "C" void app_main(void) {
             return h;
         });
         link.start();
+        // The relay role: off while relay_url is "".
+        Services::RelayLink::getInstance().setUrlSource([]() { return Services::loadSettings().relay_url; });
+        Services::RelayLink::getInstance().start();
     }
 #endif
 

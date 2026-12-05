@@ -20,4 +20,5 @@ NB_MODULE(waveshare_host, m) {
     init_session_rules(m);
     init_keys(m);
     init_announce(m);
+    init_relay(m);
 }
