@@ -229,8 +229,9 @@ bool HubAgent::sendJson(const std::string& text, uint32_t timeout_ms) {
 
 void HubAgent::sendMicAudio(const uint8_t* pcm, size_t len) {
     if (!m_ready || !pcm || len == 0) return;
-    // Half-duplex: no uplink while the assistant speaks, unless barge-in.
-    if (!m_barge_in && sysdb.assistantSpeaking()) return;
+    // Half-duplex: no uplink while the assistant speaks, unless barge-in or
+    // an open line (a call: both ways at once, echo-cancelled).
+    if (!m_barge_in && !AssistantService::lineOpen() && sysdb.assistantSpeaking()) return;
 
     if (!m_using_opus.load()) {
         sendPcmMicChunk(pcm, len);

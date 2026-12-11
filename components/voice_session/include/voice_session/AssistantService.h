@@ -35,7 +35,8 @@ public:
     // PC that decides what is for Claude, so the session never ends on
     // silence or on sound without words, and the follow-up window is
     // unbounded. Ends with line_close, the session ending, or going idle.
-    static void setLine(bool open) { s_line_open = open; }
+    // Also makes the mic full duplex while open (a call needs both ways).
+    static void setLine(bool open);
     static bool lineOpen() { return s_line_open.load(); }
     // Ends the session now, mid-reply too (POST /api/assistant/stop, the
     // play key). False if there was none.

@@ -280,6 +280,15 @@ void AssistantService::onStateChanged(ComponentMask changed, const SystemState& 
     maybeRestart(snap);
 }
 
+void AssistantService::setLine(bool open) {
+    s_line_open = open;
+    auto& ww = WakeWordEngine::getInstance();
+    ww.setFullDuplex(open);
+    // Voice already playing when the line opened paused the mic (half
+    // duplex); a call needs it back now, not at the next reply.
+    if (open) ww.resumeHardware();
+}
+
 bool AssistantService::closeNow() {
     auto& db = EmbeddedSysDb::getInstance();
     if (db.snapshot().assistant.session_state == AssistantState::Idle) return false;

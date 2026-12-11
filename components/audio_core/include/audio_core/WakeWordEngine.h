@@ -110,8 +110,12 @@ public:
     /** Barge-in: the mic keeps streaming while assistant voice plays, so the
      *  person can talk over a reply (Gemini's VAD interrupts it). */
     void setBargeIn(bool on) { m_barge_in = on; }
+    /** Full duplex (a call or the voice line is open): the mic streams,
+     *  echo-cancelled, while voice plays, with no barge-in gate and no
+     *  interrupting what plays. */
+    void setFullDuplex(bool on) { m_full_duplex = on; }
     /** Whether mic capture keeps running during assistant voice. */
-    bool keepMicDuringVoice() const { return m_echo_measure || m_barge_in; }
+    bool keepMicDuringVoice() const { return m_echo_measure || m_barge_in || m_full_duplex; }
 
 private:
     WakeWordEngine();
@@ -145,6 +149,7 @@ private:
     volatile uint32_t m_manual_silence_ms  = 0;
     volatile bool m_echo_measure           = false;
     volatile bool m_barge_in               = false;
+    volatile bool m_full_duplex            = false;
 
     // Recording tap state — set by AudioRecorder, read by feedTask/detectTask.
     volatile bool          m_recording_stereo_active     = false;

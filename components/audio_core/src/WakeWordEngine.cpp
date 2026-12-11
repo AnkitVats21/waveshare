@@ -481,8 +481,10 @@ void WakeWordEngine::detectTask(esp_afe_sr_data_t *afe_data) {
         // Only block when assistant voice is actively playing out of the speaker.
         bool assistant_talking = m_assistant_active || AudioOrchestrator::getInstance().isVoiceActive();
         size_t buffered_voice_bytes = bm.getUsedBytes(Buffers::VOICE_RX_BUF);
-        bool barge_stream = false;
-        if (m_barge_in && assistant_talking && res->data && res->data_size > 0) {
+        // A call streams the mic throughout; the barge-in gate (and its
+        // interrupting) is for Gemini's replies only.
+        bool barge_stream = m_full_duplex;
+        if (m_barge_in && !m_full_duplex && assistant_talking && res->data && res->data_size > 0) {
             if (!gate.active) gate = {}, gate.active = true;
             if (gate.frames < gate_frames) {
                 const int16_t* pcm = res->data;
