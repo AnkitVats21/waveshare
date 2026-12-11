@@ -116,9 +116,16 @@ void AudioEngine::decodeAndPlayChunk(const uint8_t* payload_data, size_t payload
             }
         }
 
-        // Resample mono to the mixer rate (MIXER_SAMPLE_RATE — see SpeakerPlayback)
+        // Resample mono to the music track's rate (MEDIA_SAMPLE_RATE, see
+        // SpeakerPlayback). Opus decodes at 48 kHz, so this is normally a copy.
         uint32_t src_rate = _decoder->getSourceSampleRate();
         uint32_t dst_rate = _sampleRate;
+        if (src_rate == dst_rate) {
+            if (!_bm.send(_pcmOutId, pcm_mono, mono_samples * sizeof(int16_t), pdMS_TO_TICKS(100))) {
+                ESP_LOGW(TAG, "Failed to send %zu PCM bytes to output buffer", mono_samples * sizeof(int16_t));
+            }
+            return;
+        }
 
         size_t resampled_count = computeResampledFrames(mono_samples, src_rate, dst_rate);
         if (resampled_count > _resample_buffer_samples) {

@@ -41,6 +41,9 @@ component Audio id=1 mask=0x00020000 {
     // Speaker tone, -12..+6 dB each (0 = flat); ToneControl in the mixer.
     field treble_db: int = 0 [writable, bit=7:TONE]
     field bass_db: int = 0 [writable, bit=7:TONE]
+    // Speaker mode: wake word and mics off, codec at 48 kHz so music (Opus,
+    // 48 kHz) plays without resampling. Not persisted: boots off.
+    field speaker_mode: bool = false [writable, bit=8:SPEAKER_MODE]
 }
 
 component Pipeline id=2 mask=0x00040000 {

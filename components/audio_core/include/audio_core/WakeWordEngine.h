@@ -94,6 +94,13 @@ public:
     // engine is not running.
     bool requestManualWake(uint32_t silence_timeout_ms = 0);
 
+    /** Speaker mode: the wake word and the mics stay off (tasks parked, the
+     *  record device closed) until it ends; resumeProcessing() does nothing
+     *  meanwhile, and a manual wake is refused. The codec may run at another
+     *  rate then, which the AFE feed doesn't expect. */
+    void setSpeakerMode(bool on);
+    bool isSpeakerMode() const { return m_speaker_mode; }
+
     /** Recording taps — mutually exclusive, driven by AudioRecorder.
      *  Stereo: the two mic channels (the 'M's of the feed format) before AFE
      *  processing, at the hardware rate. Resampled: the AFE's processed
@@ -150,6 +157,7 @@ private:
     volatile bool m_echo_measure           = false;
     volatile bool m_barge_in               = false;
     volatile bool m_full_duplex            = false;
+    volatile bool m_speaker_mode           = false;
 
     // Recording tap state — set by AudioRecorder, read by feedTask/detectTask.
     volatile bool          m_recording_stereo_active     = false;

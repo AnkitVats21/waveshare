@@ -80,7 +80,7 @@ bool NexusPlayer::begin() {
     }
 
     AudioOrchestrator::getInstance().addObserver(this);
-    return _audioEngine.initialize(MIXER_SAMPLE_RATE, 1);
+    return _audioEngine.initialize(MEDIA_SAMPLE_RATE, 1);
 }
 
 void NexusPlayer::addObserver(IPlaybackObserver* observer) {

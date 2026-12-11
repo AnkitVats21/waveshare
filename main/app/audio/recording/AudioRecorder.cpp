@@ -86,6 +86,10 @@ bool AudioRecorder::startRecording(RecordMode mode) {
         ESP_LOGW(TAG, "startRecording(): already recording, ignoring");
         return false;
     }
+    if (WakeWordEngine::getInstance().isSpeakerMode()) {
+        ESP_LOGW(TAG, "startRecording(): speaker mode keeps the mics off");
+        return false;
+    }
 
     bool stereo = mode == RecordMode::STEREO;
     OggOpusEncoder::Config cfg = !stereo ? PROCESSED_OPUS : (musicActive() ? STEREO_OPUS_WITH_MUSIC : STEREO_OPUS);

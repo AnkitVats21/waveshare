@@ -4,6 +4,7 @@
 #include "audio_core/SpeakerPlayback.h"
 #include "audio_core/AlertPlayer.h"
 #include "audio_core/WakeWordEngine.h"
+#include "audio_core/OutputRate.h"
 #include "core_sysdb/AppLogger.h"
 #include "core_sysdb/EmbeddedSysDb.h"
 #include "core_sysdb/thread_config.h"
@@ -59,6 +60,9 @@ bool AudioService::begin() {
     m_speaker_task->setAmpControl([](bool on) {
         Board::getInstance().getIoExpanderInstance().setPowerRail(on);
     });
+    m_speaker_task->setRateControl([](uint32_t hz) {
+        return Board::getInstance().setHardwareSampleRate(hz);
+    });
     m_speaker_task->start(m_handles.play_dev);
     AudioOrchestrator::getInstance().setSpeakerPlayback(m_speaker_task.get());
 
@@ -84,8 +88,8 @@ bool AudioService::begin() {
     m_hal.setRecordGain(snap.audio.mic_gain_db);
     m_last_applied_mic_enabled = snap.audio.mic_enabled;
 
-    LOGI_AUDIO("AudioService operational — local codec %lu Hz, mixer %lu Hz.",
-               (unsigned long)snap.audio.sample_rate, (unsigned long)MIXER_SAMPLE_RATE);
+    LOGI_AUDIO("AudioService operational — codec %lu Hz, music %lu Hz.",
+               (unsigned long)snap.audio.sample_rate, (unsigned long)MEDIA_SAMPLE_RATE);
     return true;
 }
 
@@ -121,6 +125,11 @@ void AudioService::onStateChanged(ComponentMask changed, const SystemState& snap
         if (snap.audio.mic_enabled != m_last_applied_mic_enabled) {
             m_last_applied_mic_enabled = snap.audio.mic_enabled;
         }
+    }
+
+    // 3b. Speaker mode
+    if (((changed & COMP::AUDIO) && (changed & BIT_AUDIO::SPEAKER_MODE)) || (changed == 0)) {
+        if (snap.audio.speaker_mode != m_speaker_mode_applied) applySpeakerMode(snap.audio.speaker_mode);
     }
 
     // 4. Assistant session state management
@@ -330,4 +339,39 @@ void AudioService::returnToWakeMode() {
     ww.resumeHardware();
 
     LOGI_AUDIO("Wake mode restored.");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Speaker mode
+// ─────────────────────────────────────────────────────────────────────────────
+
+void AudioService::applySpeakerMode(bool on) {
+    auto& ww = WakeWordEngine::getInstance();
+    const uint32_t rate = on ? OutputRate::SPEAKER_MODE_RATE : LOCAL_SAMPLE_RATE;
+    LOGI_AUDIO("Speaker mode %s: codec to %lu Hz.", on ? "on" : "off", (unsigned long)rate);
+
+    if (on) {
+        ww.setSpeakerMode(true);
+        vTaskDelay(pdMS_TO_TICKS(100));   // the feed task parks before the clock changes
+    }
+    OutputRate::request(rate);
+    // The mixer switches between two writes: within a frame or two, plus the
+    // codec's settle time.
+    for (int i = 0; i < 100 && OutputRate::current() != rate; ++i) vTaskDelay(pdMS_TO_TICKS(20));
+
+    const uint32_t now = OutputRate::current();
+    const bool ok = now == rate;
+    if (!ok) {
+        LOGE_AUDIO("Speaker mode: codec still at %lu Hz.", (unsigned long)now);
+        OutputRate::request(now);   // no late switch under the mics
+    }
+
+    // Off, or on but the switch failed: the mics come back (at 32 kHz).
+    if (!on || !ok) ww.setSpeakerMode(false);
+    m_speaker_mode_applied = on && ok;
+    const bool applied = m_speaker_mode_applied;
+    sysdb.mutate([now, applied](SystemState& s) {
+        s.audio.sample_rate = now;
+        s.audio.speaker_mode = applied;
+    });
 }

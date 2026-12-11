@@ -63,7 +63,7 @@ void WakeWordEngine::setAssistantActive(bool active) {
 }
 
 bool WakeWordEngine::requestManualWake(uint32_t silence_timeout_ms) {
-    if (!isRunning() || m_streaming_active || m_wake_word_suppressed) return false;
+    if (!isRunning() || m_streaming_active || m_wake_word_suppressed || m_speaker_mode) return false;
     m_manual_silence_ms = silence_timeout_ms;
     m_manual_wake_requested = true;
     return true;
@@ -694,7 +694,23 @@ void WakeWordEngine::pauseProcessing() {
     ESP_LOGI(TAG, "pauseProcessing(): pipeline paused and RX DMA disabled.");
 }
 
+void WakeWordEngine::setSpeakerMode(bool on) {
+    if (on == m_speaker_mode) return;
+    if (on) {
+        m_speaker_mode = true;
+        pauseProcessing();
+    } else {
+        m_speaker_mode = false;
+        resumeProcessing();
+    }
+    ESP_LOGI(TAG, "Speaker mode %s: wake word and mics %s.", on ? "on" : "off", on ? "off" : "back on");
+}
+
 void WakeWordEngine::resumeProcessing() {
+    if (m_speaker_mode) {
+        ESP_LOGI(TAG, "resumeProcessing(): skipped, speaker mode keeps the mics off.");
+        return;
+    }
     ESP_LOGI(TAG, "resumeProcessing(): releasing feedTask and detectTask...");
     // 1. Re-enable I2S RX DMA to get a completely fresh stream of microphone audio
     if (m_feed_source) {

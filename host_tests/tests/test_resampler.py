@@ -53,3 +53,43 @@ def test_resample_zero_frames_is_noop():
     r = wh.LinearResampler()
     assert r.resample([], dst_frames=4, channels=1) == [0, 0, 0, 0]
     assert r.resample([1, 2, 3], dst_frames=0, channels=1) == []
+
+
+# StreamResampler: the music track, 48 kHz -> 32 kHz in uneven chunks.
+
+def _ramp(n):
+    return [(i * 7) % 2000 - 1000 for i in range(n)]
+
+
+def test_stream_resampler_chunking_does_not_change_output():
+    src = _ramp(4800)
+    whole = wh.StreamResampler().process(src, 48000, 32000)
+    r = wh.StreamResampler()
+    pieces = []
+    i = 0
+    for size in [517, 960, 3, 1, 1200, 701, 1418]:
+        pieces += r.process(src[i:i + size], 48000, 32000)
+        i += size
+    assert i == len(src)
+    assert pieces == whole
+
+
+def test_stream_resampler_rate_ratio_holds_over_many_chunks():
+    r = wh.StreamResampler()
+    out = 0
+    for _ in range(500):            # 10 s of 20 ms chunks
+        out += len(r.process(_ramp(960), 48000, 32000))
+    assert abs(out - 500 * 640) <= 1
+
+
+def test_stream_resampler_interpolates_across_chunk_edges():
+    r = wh.StreamResampler()
+    a = r.process([0, 300, 600], 48000, 32000)      # positions 0, 1.5
+    b = r.process([900, 1200, 1500], 48000, 32000)  # positions 3, 4.5 -> 0, 1.5 here
+    assert a == [0, 450]
+    assert b == [900, 1350]
+
+
+def test_stream_resampler_identity_rate():
+    src = _ramp(100)
+    assert wh.StreamResampler().process(src, 48000, 48000) == src

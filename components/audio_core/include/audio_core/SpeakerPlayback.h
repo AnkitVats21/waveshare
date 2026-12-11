@@ -2,6 +2,7 @@
 
 #include "core_sysdb/app_types.h"
 #include "core_sysdb/AudioRates.h"
+#include "audio_core/OutputRate.h"
 #include "driver/i2s_std.h"
 #include "esp_codec_dev.h"
 #include "esp_timer.h"
@@ -60,6 +61,14 @@ public:
   void setAmpControl(AmpControl fn) { m_amp_control = fn; }
 
   /**
+   * @brief Changes the codec's rate (I2S clock). Called from the mixer task
+   * between two writes when OutputRate::requested() differs from the rate in
+   * use. Without it the mixer only changes its own rate (host tests).
+   */
+  using RateControl = esp_err_t (*)(uint32_t hz);
+  void setRateControl(RateControl fn) { m_rate_control = fn; }
+
+  /**
    * @brief Cleanly stop the task
    */
   void stop() override;
@@ -77,7 +86,7 @@ public:
           m_media_gain = targetGain;
           m_media_ramp_step = 0.0f;
       } else {
-          uint32_t ramp_samples = (MIXER_SAMPLE_RATE * rampMs) / 1000;
+          uint32_t ramp_samples = (OutputRate::current() * rampMs) / 1000;
           if (ramp_samples == 0) ramp_samples = 1;
           m_media_ramp_step = (m_target_media_gain - m_media_gain) / (float)ramp_samples;
       }
@@ -116,7 +125,8 @@ private:
   static constexpr uint32_t AMP_WAKE_SILENCE_MS       = 20;    // zeros written while it powers up
 
   // ── I/O chunk sizing ─────────────────────────────────────────────────────
-  // A pass writes at most one 20 ms frame (640 samples at 32 kHz); the
+  // A pass writes at most one 20 ms frame (960 samples at 48 kHz, and reads
+  // as many music samples at 32 kHz); the
   // stereo 32-bit expansion of this many samples is internal RAM.
   static constexpr size_t   MAX_AUDIO_CHUNK_SAMPLES   = 1024;
   static constexpr size_t   MAX_AUDIO_CHUNK_BYTES     = MAX_AUDIO_CHUNK_SAMPLES * sizeof(int16_t);
@@ -129,6 +139,7 @@ private:
   esp_codec_dev_handle_t    m_device            = nullptr;
   IAudioSink*               m_custom_sink       = nullptr;
   AmpControl                m_amp_control       = nullptr;
+  RateControl               m_rate_control      = nullptr;
   volatile int              m_bass_db           = 0;
   volatile int              m_treble_db         = 0;
 

@@ -206,6 +206,12 @@ void ControlChannel::handleCommand(const char* json, size_t len, bool from_relay
         float gain = App::MicGain::clampDb(doc["value"] | App::MicGain::ANALOG_MAX_DB);
         sysdb.mutate([gain](SystemState& s) { s.audio.mic_gain_db = gain; });
 
+    } else if (strcmp(cmd, "speaker_mode") == 0) {
+        // true/false or 1/0 (the hub forwards numeric values only).
+        JsonVariantConst v = doc["value"];
+        bool on = v.is<bool>() ? v.as<bool>() : (v | 0) != 0;
+        sysdb.mutate([on](SystemState& s) { s.audio.speaker_mode = on; });
+
     } else if (strcmp(cmd, "mic_mute") == 0) {
         bool muted = doc["value"] | false;
         sysdb.mutate([muted](SystemState& s) { s.audio.mic_enabled = !muted; });
@@ -363,6 +369,7 @@ void ControlChannel::buildState(std::string& out) {
         st["record_mode"] = recorder.mode() == AudioRecorder::RecordMode::STEREO ? "stereo" : "processed";
     }
     st["sample_rate"] = snap.audio.sample_rate;
+    st["speaker_mode"] = snap.audio.speaker_mode;
 
     JsonObject led = doc["led"].to<JsonObject>();
     led["mode"] = static_cast<int>(snap.led.mode);

@@ -15,7 +15,7 @@ public:
     /**
      * @brief Initializes the pre-allocated buffers in PSRAM.
      */
-    bool initialize(int sampleRate = MIXER_SAMPLE_RATE, int channels = 1);
+    bool initialize(int sampleRate = MEDIA_SAMPLE_RATE, int channels = 1);
     
     void start();
     // Starts decoding after the input was moved to a point before targetMs

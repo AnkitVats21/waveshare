@@ -44,9 +44,9 @@ void SpeakerPlaybackTask::stop() {
 // run() — Multi-Track Real-Time Audio Mixer & Output Loop
 //
 // Mixes Voice (Gemini 24kHz resampled to the mixer rate), Alert (chimes)
-// and Media (music) with smooth ducking gain interpolation. Every track is
-// produced at MIXER_SAMPLE_RATE, which equals the codec rate, so the mix is
-// written straight to esp_codec_dev_write() with no output resample.
+// and Media (music) with smooth ducking gain interpolation. Each track is
+// converted to the codec's current rate (OutputRate: 32 kHz, 48 kHz in
+// speaker mode) and the mix is written straight to esp_codec_dev_write().
 // ─────────────────────────────────────────────────────────────────────────────
 void SpeakerPlaybackTask::run() {
   esp_codec_dev_handle_t device = m_device;
@@ -67,10 +67,11 @@ void SpeakerPlaybackTask::run() {
     return ESP_CODEC_DEV_OK;
   };
 
-  LOGI_HAL("Speaker Audio Multi-Track Mixer Active (mixer=%u Hz, onboard=%u Hz) — Voice/Alert/Media.",
-           (unsigned)MIXER_SAMPLE_RATE, (unsigned)LOCAL_SAMPLE_RATE);
+  LOGI_HAL("Speaker Audio Multi-Track Mixer Active (codec %u Hz, music %u Hz, alerts %u Hz) — Voice/Alert/Media.",
+           (unsigned)OutputRate::current(), (unsigned)MEDIA_SAMPLE_RATE, (unsigned)MIXER_SAMPLE_RATE);
 
   LinearResampler resampler;
+  StreamResampler media_resampler;   // music 48 kHz -> codec rate, when they differ
 
   static_assert(MAX_SILENCE_SAMPLES <= MAX_AUDIO_CHUNK_SAMPLES,
                 "silence is written from the expanded buffer");
@@ -85,14 +86,19 @@ void SpeakerPlaybackTask::run() {
       MAX_AUDIO_CHUNK_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   int16_t *mix_pcm = (int16_t *)heap_caps_malloc(
       MAX_AUDIO_CHUNK_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  // Alert clips are at MIXER_SAMPLE_RATE; at another codec rate they're
+  // rendered here first, then resampled into alert_pcm.
+  int16_t *alert_src = (int16_t *)heap_caps_malloc(
+      MAX_AUDIO_CHUNK_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 
-  if (!expanded_buffer || !voice_pcm || !alert_pcm || !media_pcm || !mix_pcm) {
+  if (!expanded_buffer || !voice_pcm || !alert_pcm || !media_pcm || !mix_pcm || !alert_src) {
     LOGE_HAL("Failed to allocate Multi-Track Mixer buffers!");
     if (expanded_buffer)   heap_caps_free(expanded_buffer);
     if (voice_pcm)         heap_caps_free(voice_pcm);
     if (alert_pcm)         heap_caps_free(alert_pcm);
     if (media_pcm)         heap_caps_free(media_pcm);
     if (mix_pcm)           heap_caps_free(mix_pcm);
+    if (alert_src)         heap_caps_free(alert_src);
     m_running = false;
     return;
   }
@@ -139,18 +145,37 @@ void SpeakerPlaybackTask::run() {
   bool amp_on = true;
   TickType_t last_audio = xTaskGetTickCount();
 
-  constexpr uint32_t NATIVE_RATE = MIXER_SAMPLE_RATE;
-  constexpr uint32_t LOCAL_RATE = LOCAL_SAMPLE_RATE;
-  static_assert(NATIVE_RATE == LOCAL_RATE,
-                "mixer output is written to the codec without resampling");
+  // The codec's rate: every track is converted to it, and the mix is
+  // written to the codec as is.
+  uint32_t out_rate = OutputRate::current();
   constexpr uint32_t VOICE_SRC_RATE = 24000;
-  const size_t target_samples = samplesForDurationMs(NATIVE_RATE, TARGET_FRAME_MS);
+  size_t target_samples = samplesForDurationMs(out_rate, TARGET_FRAME_MS);
 
   ToneControl tone;
 
   while (m_running) {
+    // Speaker mode on or off: switch the codec between two writes.
+    const uint32_t want_rate = OutputRate::requested();
+    if (want_rate != out_rate) {
+      const int64_t t0 = esp_timer_get_time();
+      esp_err_t err = m_rate_control ? m_rate_control(want_rate) : ESP_OK;
+      if (err == ESP_OK) {
+        LOGI_HAL("Codec rate %u -> %u Hz (%u ms).", (unsigned)out_rate, (unsigned)want_rate,
+                 (unsigned)((esp_timer_get_time() - t0) / 1000));
+        out_rate = want_rate;
+        target_samples = samplesForDurationMs(out_rate, TARGET_FRAME_MS);
+        tone.set(m_bass_db, m_treble_db, out_rate);
+        media_resampler.reset();
+      } else {
+        LOGE_HAL("Codec rate switch to %u Hz failed (%d); staying at %u Hz.",
+                 (unsigned)want_rate, (int)err, (unsigned)out_rate);
+        OutputRate::request(out_rate);
+      }
+      OutputRate::setCurrent(out_rate);
+    }
+
     if (tone.bassDb() != m_bass_db || tone.trebleDb() != m_treble_db) {
-      tone.set(m_bass_db, m_treble_db, NATIVE_RATE);
+      tone.set(m_bass_db, m_treble_db, out_rate);
       LOGI_HAL("Tone: bass %d dB, treble %d dB", tone.bassDb(), tone.trebleDb());
     }
 
@@ -196,7 +221,7 @@ void SpeakerPlaybackTask::run() {
           }
           vt.played_bytes += rx_bytes;
           size_t samples_24k = rx_bytes / sizeof(int16_t);
-          num_voice = (samples_24k * NATIVE_RATE) / VOICE_SRC_RATE;
+          num_voice = (samples_24k * out_rate) / VOICE_SRC_RATE;
           if (num_voice > MAX_AUDIO_CHUNK_SAMPLES) num_voice = MAX_AUDIO_CHUNK_SAMPLES;
           resampler.resample((const int16_t*)rx_ptr, samples_24k, voice_pcm, num_voice, 1);
           bm.returnItem(Buffers::VOICE_RX_BUF, rx_ptr);
@@ -218,22 +243,39 @@ void SpeakerPlaybackTask::run() {
       voice_empty_since_us = esp_timer_get_time();
     }
 
-    // 2. Alert Track (mixer-rate mono chimes, pulled from PSRAM clips)
-    num_alert = AlertPlayer::getInstance().render(alert_pcm, target_samples);
+    // 2. Alert Track (mono chimes at MIXER_SAMPLE_RATE, pulled from PSRAM clips)
+    if (out_rate == MIXER_SAMPLE_RATE) {
+      num_alert = AlertPlayer::getInstance().render(alert_pcm, target_samples);
+    } else {
+      size_t want = (target_samples * MIXER_SAMPLE_RATE) / out_rate;
+      if (want > MAX_AUDIO_CHUNK_SAMPLES) want = MAX_AUDIO_CHUNK_SAMPLES;
+      size_t got = AlertPlayer::getInstance().render(alert_src, want);
+      num_alert = got ? computeResampledFrames(got, MIXER_SAMPLE_RATE, out_rate) : 0;
+      if (num_alert > MAX_AUDIO_CHUNK_SAMPLES) num_alert = MAX_AUDIO_CHUNK_SAMPLES;
+      if (num_alert) resampler.resample(alert_src, got, alert_pcm, num_alert, 1);
+    }
     has_alert = num_alert > 0;
 
-    // 3. Media Track (mixer-rate music playback)
+    // 3. Media Track (music at MEDIA_SAMPLE_RATE): copied when the codec runs
+    // at that rate (speaker mode), otherwise resampled as a stream.
     bool is_media_active = AudioOrchestrator::getInstance().isMediaActive();
     if (is_media_active) {
-      size_t target_media_bytes = target_samples * sizeof(int16_t);
+      size_t want = (target_samples * MEDIA_SAMPLE_RATE) / out_rate;
+      if (want > MAX_AUDIO_CHUNK_SAMPLES) want = MAX_AUDIO_CHUNK_SAMPLES;
       size_t rx_bytes = 0;
-      void *rx_ptr = bm.receive(Buffers::MEDIA_RX_BUF, &rx_bytes, 0, target_media_bytes);
+      void *rx_ptr = bm.receive(Buffers::MEDIA_RX_BUF, &rx_bytes, 0, want * sizeof(int16_t));
       if (rx_ptr != nullptr && rx_bytes > 0) {
-        num_media = rx_bytes / sizeof(int16_t);
-        if (num_media > MAX_AUDIO_CHUNK_SAMPLES) num_media = MAX_AUDIO_CHUNK_SAMPLES;
-        memcpy(media_pcm, rx_ptr, num_media * sizeof(int16_t));
+        size_t n = rx_bytes / sizeof(int16_t);
+        if (n > MAX_AUDIO_CHUNK_SAMPLES) n = MAX_AUDIO_CHUNK_SAMPLES;
+        if (out_rate == MEDIA_SAMPLE_RATE) {
+          memcpy(media_pcm, rx_ptr, n * sizeof(int16_t));
+          num_media = n;
+        } else {
+          num_media = media_resampler.process((const int16_t *)rx_ptr, n, MEDIA_SAMPLE_RATE, out_rate,
+                                              media_pcm, MAX_AUDIO_CHUNK_SAMPLES);
+        }
         bm.returnItem(Buffers::MEDIA_RX_BUF, rx_ptr);
-        has_media = true;
+        has_media = num_media > 0;
       }
     }
 
@@ -248,7 +290,7 @@ void SpeakerPlaybackTask::run() {
         LOGI_HAL("Speaker amp on.");
         // A few ms of zeros while the amp powers up, so the first syllable
         // or chime note isn't clipped.
-        writeSilence(samplesForDurationMs(LOCAL_RATE, AMP_WAKE_SILENCE_MS));
+        writeSilence(samplesForDurationMs(out_rate, AMP_WAKE_SILENCE_MS));
       }
 
       // Determine actual frames to write based on active sources
@@ -312,7 +354,7 @@ void SpeakerPlaybackTask::run() {
 
     } else {
       // All tracks starved/idle — output silence to keep I2S DMA alive.
-      size_t local_silence_samples = samplesForDurationMs(LOCAL_RATE, EMPTY_FILL_MS);
+      size_t local_silence_samples = samplesForDurationMs(out_rate, EMPTY_FILL_MS);
       if (local_silence_samples > MAX_SILENCE_SAMPLES) local_silence_samples = MAX_SILENCE_SAMPLES;
 
       int ret = writeSilence(local_silence_samples);
@@ -367,4 +409,5 @@ void SpeakerPlaybackTask::run() {
   heap_caps_free(alert_pcm);
   heap_caps_free(media_pcm);
   heap_caps_free(mix_pcm);
+  heap_caps_free(alert_src);
 }

@@ -183,6 +183,7 @@ private:
   esp_codec_dev_handle_t m_play_dev = nullptr;
   esp_codec_dev_handle_t m_record_dev = nullptr;
   uint32_t m_sample_rate = LOCAL_SAMPLE_RATE;
+  bool m_record_open = false;       // pauseRecord() closes it; a rate switch keeps it closed
   float m_record_volume = 37.5f;    // analog part, applied by the ES7210
   float m_record_gain_db = 37.5f;   // what was asked for (0-100 dB)
   volatile float m_mic_factor = 1.0f;  // digital part above 37.5 dB

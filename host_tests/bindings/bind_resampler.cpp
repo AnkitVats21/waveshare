@@ -13,6 +13,17 @@ void init_resampler(nb::module_& m) {
             return dst;
         }, nb::arg("src"), nb::arg("dst_frames"), nb::arg("channels") = 1);
 
+    nb::class_<StreamResampler>(m, "StreamResampler")
+        .def(nb::init<>())
+        .def("reset", &StreamResampler::reset)
+        .def("process", [](StreamResampler& self, const std::vector<int16_t>& src,
+                           uint32_t src_rate, uint32_t dst_rate, size_t dst_max) {
+            std::vector<int16_t> dst(dst_max);
+            size_t n = self.process(src.data(), src.size(), src_rate, dst_rate, dst.data(), dst_max);
+            dst.resize(n);
+            return dst;
+        }, nb::arg("src"), nb::arg("src_rate"), nb::arg("dst_rate"), nb::arg("dst_max") = 4096);
+
     m.def("compute_resampled_frames", &computeResampledFrames,
           nb::arg("src_frames"), nb::arg("src_rate"), nb::arg("dst_rate"));
 }

@@ -154,11 +154,14 @@ esp_err_t AudioHal::setHardwareSampleRate(uint32_t sample_rate) {
   ret |= i2s_channel_reconfig_std_clock(m_rx_handle, &clk_cfg);
 
   // 5. Re-open codec streams with the new sample rate
-  esp_codec_dev_sample_info_t record_fs = {};
-  record_fs.sample_rate = sample_rate;
-  record_fs.channel = 2; // Verified ES7210 32-bit stereo dual-interleaved configuration
-  record_fs.bits_per_sample = 32;
-  esp_codec_dev_open(m_record_dev, &record_fs);
+  // The record side only if it was open: speaker mode keeps the mics off.
+  if (m_record_open) {
+    esp_codec_dev_sample_info_t record_fs = {};
+    record_fs.sample_rate = sample_rate;
+    record_fs.channel = 2; // Verified ES7210 32-bit stereo dual-interleaved configuration
+    record_fs.bits_per_sample = 32;
+    esp_codec_dev_open(m_record_dev, &record_fs);
+  }
 
   esp_codec_dev_sample_info_t play_fs = {};
   play_fs.sample_rate = sample_rate;
@@ -278,6 +281,7 @@ esp_err_t AudioHal::initCodecs(uint32_t sample_rate) {
   record_fs.channel = 2;
   record_fs.bits_per_sample = 32;
   esp_codec_dev_open(m_record_dev, &record_fs);
+  m_record_open = true;
 
   esp_codec_dev_set_in_channel_gain(
       m_record_dev, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0), (float)m_record_volume);
@@ -455,6 +459,7 @@ esp_err_t AudioHal::pauseRecord() {
   if (!m_initialized || !m_record_dev)
     return ESP_FAIL;
   ESP_LOGI(TAG, "pauseRecord(): closing record device to disable RX DMA");
+  m_record_open = false;
   return esp_codec_dev_close(m_record_dev);
 }
 
@@ -468,6 +473,7 @@ esp_err_t AudioHal::resumeRecord() {
   record_fs.bits_per_sample = 32;
   esp_err_t ret = esp_codec_dev_open(m_record_dev, &record_fs);
   if (ret == ESP_OK) {
+    m_record_open = true;
     esp_codec_dev_set_in_channel_gain(m_record_dev, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0), (float)m_record_volume);
     esp_codec_dev_set_in_channel_gain(m_record_dev, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1), (float)m_record_volume);
     esp_codec_dev_set_in_channel_gain(m_record_dev, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(2), (float)m_record_volume);

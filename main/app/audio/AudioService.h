@@ -55,11 +55,16 @@ private:
 
     PipelineMode m_current_pipeline_mode  = PipelineMode::WAKE_IDLE;
     bool                  m_last_applied_mic_enabled = true;
+    bool                  m_speaker_mode_applied = false;
     bool                  m_last_applied_session_active = false;
 
     void applyPipelineModeSwitch(PipelineMode mode);
     void enterAssistantPlaybackModeNow();
     void returnToWakeMode();
+    // Speaker mode on: wake word and mics off, then the codec to 48 kHz.
+    // Off: the codec back to 32 kHz, then the mics. Blocks until the mixer
+    // has switched (a few hundred ms).
+    void applySpeakerMode(bool on);
 
     std::unique_ptr<SpeakerPlaybackTask> m_speaker_task;
 

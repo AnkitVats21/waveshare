@@ -65,6 +65,7 @@ namespace BIT_AUDIO {
     static constexpr ComponentMask SESSION_ACTIVE   = (1u << 5);
     static constexpr ComponentMask TURN_COMPLETE    = (1u << 6);
     static constexpr ComponentMask TONE             = (1u << 7);
+    static constexpr ComponentMask SPEAKER_MODE     = (1u << 8);
 }
 
 namespace BIT_PIPELINE {
@@ -137,7 +138,8 @@ namespace BIT_MEDIA {
     X(bool, session_active, false, BIT_AUDIO::SESSION_ACTIVE, FieldAccess::ReadOnly) \
     X(bool, turn_complete_pending, false, BIT_AUDIO::TURN_COMPLETE, FieldAccess::ReadOnly) \
     X(int, treble_db, 0, BIT_AUDIO::TONE, FieldAccess::Writable) \
-    X(int, bass_db, 0, BIT_AUDIO::TONE, FieldAccess::Writable)
+    X(int, bass_db, 0, BIT_AUDIO::TONE, FieldAccess::Writable) \
+    X(bool, speaker_mode, false, BIT_AUDIO::SPEAKER_MODE, FieldAccess::Writable)
 
 #define PIPELINE_FIELDS \
     X(PipelineMode, mode, PipelineMode::WAKE_IDLE, BIT_PIPELINE::MODE, FieldAccess::Writable)
