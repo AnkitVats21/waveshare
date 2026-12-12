@@ -448,14 +448,45 @@ void WakeWordEngine::detectTask(esp_afe_sr_data_t *afe_data) {
 
     int silence_frames = 0;
 
-    // Echo measurement (setEchoMeasure), per stretch of assistant voice.
-    struct {
+    // Echo measurement (setEchoMeasure): how loud the echo-cancelled mic is
+    // and how often the VAD calls it speech, per stretch of assistant voice,
+    // and every MUSIC_WINDOW_MS while music plays (tagged with the feed
+    // filter setting, to A/B it on one song).
+    struct EchoStats {
         bool active = false;
         uint32_t frames = 0, speech = 0, run = 0, longest = 0;
         uint64_t sum_sq = 0, samples = 0;
         int32_t peak = 0;
-    } echo;
+        void add(const int16_t* pcm, size_t n, bool vad_speech) {
+            frames++;
+            if (vad_speech) {
+                speech++;
+                if (++run > longest) longest = run;
+            } else {
+                run = 0;
+            }
+            for (size_t i = 0; i < n; i++) {
+                int32_t v = pcm[i];
+                sum_sq += (uint64_t)(v * v);
+                if (v < 0) v = -v;
+                if (v > peak) peak = v;
+            }
+            samples += n;
+        }
+        void log(const char* what, int frame_ms, const char* tag) const {
+            double rms = samples ? sqrt((double)sum_sq / samples) : 0;
+            LOGI_AUDIO("Echo%s: %u ms of %s, VAD speech %u%% (longest %u ms), "
+                       "AEC out rms %.0f dBFS peak %.0f dBFS",
+                       tag, (unsigned)(frames * frame_ms), what,
+                       frames ? (unsigned)(speech * 100 / frames) : 0,
+                       (unsigned)(longest * frame_ms),
+                       rms > 0 ? 20 * log10(rms / 32768) : -96.0,
+                       peak > 0 ? 20 * log10(peak / 32768.0) : -96.0);
+        }
+    } echo, music_echo;
+    bool music_filter_on = true;  // the filter setting of the open music window
     const int frame_ms = fetch_chunksize * 1000 / 16000;
+    constexpr int MUSIC_WINDOW_MS = 10000;
     // Barge-in echo gate: the mic is streamed during a reply only if the
     // echo-cancelled level over its first second is low. Right after boot
     // the AEC hasn't adapted yet (-32 dBFS, and Gemini heard its own voice
@@ -557,34 +588,33 @@ void WakeWordEngine::detectTask(esp_afe_sr_data_t *afe_data) {
             bm.send(Buffers::MIC_TX_BUF, res->data, res->data_size);
         }
 
-        if (m_echo_measure && assistant_talking && res->data && res->data_size > 0) {
+        const bool have_data = res->data && res->data_size > 0;
+        const size_t n_samples = have_data ? res->data_size / sizeof(int16_t) : 0;
+        if (m_echo_measure && assistant_talking && have_data) {
             if (!echo.active) echo = {}, echo.active = true;
-            echo.frames++;
-            if (res->vad_state == VAD_SPEECH) {
-                echo.speech++;
-                if (++echo.run > echo.longest) echo.longest = echo.run;
-            } else {
-                echo.run = 0;
-            }
-            const int16_t* pcm = res->data;
-            size_t n = res->data_size / sizeof(int16_t);
-            for (size_t i = 0; i < n; i++) {
-                int32_t v = pcm[i];
-                echo.sum_sq += (uint64_t)(v * v);
-                if (v < 0) v = -v;
-                if (v > echo.peak) echo.peak = v;
-            }
-            echo.samples += n;
+            echo.add(res->data, n_samples, res->vad_state == VAD_SPEECH);
         } else if (echo.active && !assistant_talking) {
             echo.active = false;
-            double rms = echo.samples ? sqrt((double)echo.sum_sq / echo.samples) : 0;
-            LOGI_AUDIO("Echo: %u ms of voice, VAD speech %u%% (longest %u ms), "
-                       "AEC out rms %.0f dBFS peak %.0f dBFS",
-                       (unsigned)(echo.frames * frame_ms),
-                       echo.frames ? (unsigned)(echo.speech * 100 / echo.frames) : 0,
-                       (unsigned)(echo.longest * frame_ms),
-                       rms > 0 ? 20 * log10(rms / 32768) : -96.0,
-                       echo.peak > 0 ? 20 * log10(echo.peak / 32768.0) : -96.0);
+            echo.log("voice", frame_ms, "");
+        }
+
+        // Music on the board's speaker (not under a reply): a window at a
+        // time, closed early when the music stops or the filter is switched.
+        const bool music = m_echo_measure && !assistant_talking && have_data &&
+                           AudioOrchestrator::getInstance().isMediaActive();
+        const bool filter_on = m_feed_antialias;
+        if (music_echo.active &&
+            (!music || filter_on != music_filter_on ||
+             (int)(music_echo.frames * frame_ms) >= MUSIC_WINDOW_MS)) {
+            music_echo.active = false;
+            // A window cut short by a switch or a stop is too short to count.
+            if ((int)(music_echo.frames * frame_ms) >= MUSIC_WINDOW_MS) {
+                music_echo.log("music", frame_ms, music_filter_on ? " (filter on)" : " (filter off)");
+            }
+        }
+        if (music) {
+            if (!music_echo.active) music_echo = {}, music_echo.active = true, music_filter_on = filter_on;
+            music_echo.add(res->data, n_samples, res->vad_state == VAD_SPEECH);
         }
 
         // ── RESAMPLED recording tap ───────────────────────────────────────────
