@@ -1,4 +1,7 @@
 #include "AudioService.h"
+
+#include <atomic>
+
 #include "audio_core/AudioOrchestrator.h"
 #include "audio_core/MicCapture.h"
 #include "audio_core/SpeakerPlayback.h"
@@ -323,6 +326,36 @@ void AudioService::enterAssistantPlaybackModeNow() {
     // Half-duplex unless barge-in (or its echo measurement) needs the mic
     // during the reply; the codec runs at one rate, so it can keep recording.
     if (!ww.keepMicDuringVoice()) ww.pauseHardware();
+}
+
+bool AudioService::setAecOptions(uint8_t mode, uint8_t filter_len, uint8_t nlp) {
+    auto& ww = WakeWordEngine::getInstance();
+    WakeWordEngine::AecOptions o;
+    o.mode = mode;
+    o.filter_len = filter_len;
+    o.nlp = nlp;
+    ww.setAecOptions(o);
+    if (!ww.isRunning()) return true;  // begin() will use them
+    static std::atomic<bool> busy{false};
+    if (!ww.canRestart() || busy.exchange(true)) return false;
+    // The AFE is rebuilt off the caller's task (the HTTP server's stack is
+    // in PSRAM; building it reads the models from flash), on an internal-RAM
+    // stack. The task holds nothing with a destructor when it deletes itself.
+    auto task = [](void*) {
+        bool ok = WakeWordEngine::getInstance().restart();
+        if (ok) {
+            LOGI_AUDIO("AFE rebuilt: %s", WakeWordEngine::getInstance().aecDescription());
+        } else {
+            LOGE_AUDIO("AFE rebuild failed; the wake word is off until a reboot");
+        }
+        busy = false;
+        vTaskDelete(nullptr);
+    };
+    if (xTaskCreatePinnedToCore(task, "afe_rebuild", 6144, nullptr, 5, nullptr, 0) != pdPASS) {
+        busy = false;
+        return false;
+    }
+    return true;
 }
 
 void AudioService::setFeedAntialias(bool on) {

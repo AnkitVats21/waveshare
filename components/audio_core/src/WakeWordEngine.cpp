@@ -1,6 +1,7 @@
 #include "audio_core/WakeWordEngine.h"
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <new>
 
@@ -128,8 +129,10 @@ bool WakeWordEngine::begin() {
         return false;
     }
 
-    // 1. Load SR models from the 'model' flash partition
-    srmodel_list_t *models = esp_srmodel_init("model");
+    // 1. Load SR models from the 'model' flash partition (once: restart()
+    //    builds the AFE again from the same list)
+    if (!m_models) m_models = esp_srmodel_init("model");
+    srmodel_list_t *models = static_cast<srmodel_list_t *>(m_models);
     if (!models) {
         ESP_LOGE(TAG,
                  "esp_srmodel_init failed — check partitions.csv for 'model' entry");
@@ -145,6 +148,25 @@ bool WakeWordEngine::begin() {
     // recognition), and it cost CPU we don't have while AEC + BSS + Opus decode run.
     afe_config->ns_init  = false;
     afe_config->vad_init = true; // needed for VAD-based streaming timeout
+
+    // AEC settings (setAecOptions; 0 keeps ESP-SR's default).
+    // No VoIP modes: VOIP_LOW_COST overflowed the 3 KB ww_feed stack in
+    // feed() (2026-12-12), and they're for calls, not recognition.
+    static const aec_mode_t kAecModes[] = {
+        AEC_MODE_SR_LOW_COST, AEC_MODE_SR_LOW_COST, AEC_MODE_SR_HIGH_PERF,
+        AEC_MODE_FD_LOW_COST, AEC_MODE_FD_HIGH_PERF,
+    };
+    if (m_aec.mode > 0 && m_aec.mode < sizeof(kAecModes) / sizeof(kAecModes[0])) {
+        afe_config->aec_mode = kAecModes[m_aec.mode];
+    }
+    if (m_aec.filter_len > 0) afe_config->aec_filter_length = m_aec.filter_len;
+    if (m_aec.nlp >= 1 && m_aec.nlp <= 3) {
+        afe_config->aec_nlp_level = static_cast<aec_nlp_level_t>(m_aec.nlp - 1);
+    }
+    snprintf(m_aec_desc, sizeof(m_aec_desc), "aec mode %d len %d nlp %d",
+             (int)afe_config->aec_mode, afe_config->aec_filter_length,
+             (int)afe_config->aec_nlp_level);
+    LOGI_AUDIO("AFE: %s", m_aec_desc);
 
     // 3. Create AFE handle + data
     m_afe_handle = esp_afe_handle_from_config(afe_config);
@@ -192,9 +214,9 @@ bool WakeWordEngine::begin() {
 // stop() — semaphore-based safe teardown
 // ============================================================================
 
-void WakeWordEngine::stop() {
+bool WakeWordEngine::stop() {
     if (!m_task_flag)
-        return;
+        return true;
 
     m_task_flag = 0;
     // Unblock any parked tasks so they can see m_task_flag == 0 and exit cleanly.
@@ -203,10 +225,30 @@ void WakeWordEngine::stop() {
         xEventGroupSetBits(m_audio_event_group, AUDIO_RUNNING_BIT);
     }
     ESP_LOGI(TAG, "stop(): waiting for feedTask...");
-    xSemaphoreTake(m_feed_done,   pdMS_TO_TICKS(3000));
+    bool feed_done = xSemaphoreTake(m_feed_done, pdMS_TO_TICKS(3000)) == pdTRUE;
     ESP_LOGI(TAG, "stop(): waiting for detectTask...");
-    xSemaphoreTake(m_detect_done, pdMS_TO_TICKS(3000));
+    bool detect_done = xSemaphoreTake(m_detect_done, pdMS_TO_TICKS(3000)) == pdTRUE;
+    if (!feed_done || !detect_done) {
+        ESP_LOGE(TAG, "stop(): %s still running", feed_done ? "detectTask" : "feedTask");
+        return false;
+    }
     ESP_LOGI(TAG, "stop(): both tasks exited.");
+    return true;
+}
+
+bool WakeWordEngine::canRestart() const {
+    return m_task_flag && !m_streaming_active && !m_assistant_active && !m_speaker_mode &&
+           !m_recording_stereo_active && !m_recording_resampled_active;
+}
+
+bool WakeWordEngine::restart() {
+    if (!stop()) return false;
+    if (m_afe_handle && m_afe_data) {
+        esp_afe_sr_data_t *old = m_afe_data;
+        m_afe_data = nullptr;  // other callers check it before touching the AFE
+        m_afe_handle->destroy(old);
+    }
+    return begin();
 }
 
 // ============================================================================
@@ -528,8 +570,10 @@ void WakeWordEngine::detectTask(esp_afe_sr_data_t *afe_data) {
         // Re-check task flag after waking — stop() may have unblocked us to exit
         if (!m_task_flag) break;
 
-        // Safe to call fetch() — feedTask is guaranteed to be running too
-        afe_fetch_result_t *res = m_afe_handle->fetch(afe_data);
+        // Timed: when stop() ends the feed task first, no more data comes
+        // and a plain fetch() would block this task forever.
+        afe_fetch_result_t *res = m_afe_handle->fetch_with_delay(afe_data, pdMS_TO_TICKS(100));
+        if (!m_task_flag) break;
         if (!res || res->ret_value == ESP_FAIL) {
             // Transient starvation on resume edge; back off briefly and retry.
             ESP_LOGW(TAG, "AFE fetch returned null/fail — possible resume edge, retrying");
@@ -609,7 +653,9 @@ void WakeWordEngine::detectTask(esp_afe_sr_data_t *afe_data) {
             music_echo.active = false;
             // A window cut short by a switch or a stop is too short to count.
             if ((int)(music_echo.frames * frame_ms) >= MUSIC_WINDOW_MS) {
-                music_echo.log("music", frame_ms, music_filter_on ? " (filter on)" : " (filter off)");
+                char tag[64];
+                snprintf(tag, sizeof(tag), " (filter %s, %s)", music_filter_on ? "on" : "off", m_aec_desc);
+                music_echo.log("music", frame_ms, tag);
             }
         }
         if (music) {

@@ -36,6 +36,11 @@ public:
     static void setVoiceOptions(bool echo_measure, bool barge_in);
     // The wake-word feed's anti-alias filter (feed_antialias setting).
     static void setFeedAntialias(bool on);
+    // The AFE's echo canceller settings (aec_* settings; 0 = default). Before
+    // begin() they just take effect at start. After it, the AFE is rebuilt
+    // on a worker task if nothing holds the pipeline; returns false if it
+    // can't be now (the settings then apply at the next boot).
+    static bool setAecOptions(uint8_t mode, uint8_t filter_len, uint8_t nlp);
 
     // IWakeWordListener interface
     void onWakeWord(uint8_t channel) override;

@@ -66,6 +66,9 @@ void addDefaults(JsonDocument& doc) {
 //   echo_measure:     log how much echo the mic picks up during replies
 //   feed_antialias:   filter the wake-word feed before halving its rate
 //                     (default; false = every other sample, to A/B the AEC)
+//   aec_mode, aec_filter_len, aec_nlp: the echo canceller (0 = ESP-SR's
+//                     default; see system.star). The AFE is rebuilt at once
+//                     when nothing holds it, else at the next boot.
 //   barge_in:         keep the mic streaming during replies, so talking
 //                     over one interrupts it
 //   web_search:       give Gemini Google Search on the models that have it
@@ -89,6 +92,9 @@ esp_err_t getGeminiHandler(httpd_req_t* req) {
     doc["keepalive_s"] = s.keepalive_s;
     doc["echo_measure"] = s.echo_measure;
     doc["feed_antialias"] = s.feed_antialias;
+    doc["aec_mode"] = s.aec_mode;
+    doc["aec_filter_len"] = s.aec_filter_len;
+    doc["aec_nlp"] = s.aec_nlp;
     doc["barge_in"] = s.barge_in;
     doc["web_search"] = s.web_search;
     doc["weather_location"] = s.weather_location;
@@ -248,6 +254,11 @@ esp_err_t setGeminiHandler(httpd_req_t* req) {
         fields |= bit;
         return true;
     };
+    if (!takeInt("aec_mode", 4, Settings::F_AEC_MODE, s.aec_mode) ||
+        !takeInt("aec_filter_len", 16, Settings::F_AEC_FILTER_LEN, s.aec_filter_len) ||
+        !takeInt("aec_nlp", 3, Settings::F_AEC_NLP, s.aec_nlp)) {
+        return Http::sendError(req, 400, "aec_mode must be 0-4, aec_filter_len 0-16, aec_nlp 0-3");
+    }
     if (!takeInt("vad_start", 2, Settings::F_VAD_START, s.vad_start) ||
         !takeInt("vad_end", 2, Settings::F_VAD_END, s.vad_end)) {
         return Http::sendError(req, 400, "vad_start and vad_end must be 0-2");
@@ -287,6 +298,12 @@ esp_err_t setGeminiHandler(httpd_req_t* req) {
     }
     if (fields & Settings::F_FEED_ANTIALIAS) {
         AudioService::setFeedAntialias(s.feed_antialias);
+    }
+    if (fields & (Settings::F_AEC_MODE | Settings::F_AEC_FILTER_LEN | Settings::F_AEC_NLP)) {
+        if (!AudioService::setAecOptions(s.aec_mode, s.aec_filter_len, s.aec_nlp)) {
+            return Http::sendOk(req, "Saved; the echo canceller is busy, so it changes at the next boot");
+        }
+        return Http::sendOk(req, "Saved; the echo canceller is being rebuilt");
     }
     return Http::sendOk(req, "Gemini config updated; applies to the next session");
 }

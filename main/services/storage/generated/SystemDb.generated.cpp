@@ -90,6 +90,9 @@ void Settings::encode(nexus_db::Writer& w, uint64_t fields) const {
     if (fields & F_ACTIVE_PROFILE) w.u16(28, active_profile);
     if (fields & F_RELAY_URL) w.str(30, relay_url);
     if (fields & F_FEED_ANTIALIAS) w.boolean(31, feed_antialias);
+    if (fields & F_AEC_MODE) w.u8(32, aec_mode);
+    if (fields & F_AEC_FILTER_LEN) w.u8(33, aec_filter_len);
+    if (fields & F_AEC_NLP) w.u8(34, aec_nlp);
 }
 
 void Settings::decode(std::string_view value) {
@@ -129,6 +132,9 @@ void Settings::decode(std::string_view value) {
             case 28: nexus_db::FieldReader::read(v, len, active_profile); break;
             case 30: nexus_db::FieldReader::read(v, len, relay_url); break;
             case 31: nexus_db::FieldReader::read(v, len, feed_antialias); break;
+            case 32: nexus_db::FieldReader::read(v, len, aec_mode); break;
+            case 33: nexus_db::FieldReader::read(v, len, aec_filter_len); break;
+            case 34: nexus_db::FieldReader::read(v, len, aec_nlp); break;
             default: break;  // unknown tag: a newer or retired field
         }
     }

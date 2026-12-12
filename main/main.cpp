@@ -5,6 +5,7 @@
 #include "services/alarm/AlarmTools.h"
 #include "services/weather/Weather.h"
 #include "esp_timer.h"
+#include "esp_system.h"
 #include "app/audio/AudioService.h"
 #include "audio_core/AudioOrchestrator.h"
 #include "audio_core/AlertPlayer.h"
@@ -213,7 +214,25 @@ extern "C" void app_main(void) {
     static Services::HttpService& http_server = Services::HttpService::getInstance();
 #endif
 
-    // Start services
+    // Start services. The AEC settings go in before the AFE is built. After
+    // a crash they go back to the defaults (and are saved so): a bad one
+    // would otherwise crash every boot before the web server is up to
+    // change it (a VoIP mode overflowed the feed task's stack, 2026-12-12).
+    {
+        ndb::system::Settings s = Services::loadSettings();
+        const esp_reset_reason_t why = esp_reset_reason();
+        const bool crashed = why == ESP_RST_PANIC || why == ESP_RST_INT_WDT ||
+                             why == ESP_RST_TASK_WDT || why == ESP_RST_WDT;
+        if (crashed && (s.aec_mode || s.aec_filter_len || s.aec_nlp)) {
+            LOGW_AUDIO("Reset after a crash: AEC settings (mode %u len %u nlp %u) back to the defaults",
+                       s.aec_mode, s.aec_filter_len, s.aec_nlp);
+            s.aec_mode = s.aec_filter_len = s.aec_nlp = 0;
+            Services::saveSettings(s, ndb::system::Settings::F_AEC_MODE |
+                                      ndb::system::Settings::F_AEC_FILTER_LEN |
+                                      ndb::system::Settings::F_AEC_NLP);
+        }
+        AudioService::setAecOptions(s.aec_mode, s.aec_filter_len, s.aec_nlp);
+    }
     audio_svc.begin();
     {
         ndb::system::Settings s = Services::loadSettings();

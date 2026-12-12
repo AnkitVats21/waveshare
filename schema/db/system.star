@@ -66,6 +66,15 @@ database system path="/sdcard/db/system.ndb" flush=every_commit sysdb_include="c
         // anti-alias filter, false = every other sample (the old way, kept
         // to A/B the AEC).
         field feed_antialias:       bool = true    tag=31
+        // The AFE's echo canceller; 0 = ESP-SR's default. aec_mode: 1 SR low
+        // cost, 2 SR high perf, 3 full duplex low cost, 4 full duplex high
+        // perf (no VoIP modes: they overflowed the feed task's stack; after
+        // a crash the board resets these to 0). aec_filter_len: filter
+        // blocks (ESP-SR advises 4). aec_nlp: suppression after the filter,
+        // 1 normal, 2 aggressive, 3 very aggressive.
+        field aec_mode:             u8             tag=32
+        field aec_filter_len:       u8             tag=33
+        field aec_nlp:              u8             tag=34
     }
 
     // One document per assistant profile (persona), keyed by its id as a

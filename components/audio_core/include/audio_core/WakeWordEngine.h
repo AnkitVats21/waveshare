@@ -57,7 +57,33 @@ public:
     void setListener(IWakeWordListener* listener) { m_listener    = listener; }
 
     bool begin();
-    void stop();
+    // True once both tasks have exited (false: one is still running after
+    // 3 s, and the AFE must not be freed).
+    bool stop();
+
+    /** The AEC settings of the AFE; 0 in a field = ESP-SR's default.
+     *  mode: 1 SR low cost, 2 SR high perf, 3 full duplex low cost,
+     *  4 full duplex high perf (others: the default; the VoIP modes
+     *  overflowed the feed task's stack).
+     *  nlp (echo suppression after the filter): 1 normal, 2 aggressive,
+     *  3 very aggressive. filter_len: filter blocks (ESP-SR advises 4). */
+    struct AecOptions {
+        uint8_t mode = 0;
+        uint8_t filter_len = 0;
+        uint8_t nlp = 0;
+    };
+    /** Used by the next begin() or restart(). */
+    void setAecOptions(const AecOptions& o) { m_aec = o; }
+    /** The AEC values the running AFE was built with, e.g.
+     *  "aec mode 0 len 4 nlp 1" (ESP-SR's own numbering). */
+    const char* aecDescription() const { return m_aec_desc; }
+    /** Whether restart() may run now: running, and no session, recording
+     *  or speaker mode (they hold the pipeline). */
+    bool canRestart() const;
+    /** Stops both tasks, frees the AFE and builds it again with the current
+     *  AecOptions. The AEC adapts from scratch. False if the tasks didn't
+     *  stop or the new AFE failed. */
+    bool restart();
 
     // State accessors
     bool isRunning()            const { return m_task_flag != 0; }
@@ -143,6 +169,9 @@ private:
 
     const esp_afe_sr_iface_t* m_afe_handle = nullptr;
     esp_afe_sr_data_t*        m_afe_data   = nullptr;
+    void*                     m_models     = nullptr;  // srmodel_list_t*, loaded once
+    AecOptions                m_aec;
+    char                      m_aec_desc[40] = "aec ?";
 
     volatile int      m_task_flag     = 0;
     SemaphoreHandle_t m_feed_done     = nullptr;

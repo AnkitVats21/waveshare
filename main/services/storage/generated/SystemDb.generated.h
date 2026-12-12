@@ -13,7 +13,7 @@ struct SystemState;
 
 namespace ndb::system {
 
-constexpr uint32_t SCHEMA_HASH = 0xEE94A6F2u;
+constexpr uint32_t SCHEMA_HASH = 0x207A40CCu;
 
 // Collection 'state' (id 1, key: string, cached).
 struct SavedState {
@@ -83,7 +83,10 @@ struct Settings {
         F_ACTIVE_PROFILE = 1ull << 28,
         F_RELAY_URL = 1ull << 29,
         F_FEED_ANTIALIAS = 1ull << 30,
-        F_ALL = 0x7FFFFFFFull,
+        F_AEC_MODE = 1ull << 31,
+        F_AEC_FILTER_LEN = 1ull << 32,
+        F_AEC_NLP = 1ull << 33,
+        F_ALL = 0x3FFFFFFFFull,
     };
 
     std::string timezone = "UTC";
@@ -117,6 +120,9 @@ struct Settings {
     uint16_t active_profile = 0;
     std::string relay_url{};
     bool feed_antialias = true;
+    uint8_t aec_mode = 0;
+    uint8_t aec_filter_len = 0;
+    uint8_t aec_nlp = 0;
 
     void encode(nexus_db::Writer& w, uint64_t fields = F_ALL) const;
     // Fields missing from `value` keep their current values.
