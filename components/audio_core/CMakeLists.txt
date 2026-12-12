@@ -7,6 +7,7 @@ idf_component_register(
         "src/AlertTones.cpp"
         "src/MicCapture.cpp"
         "src/Resampler.cpp"
+        "src/HalfBandDecimator.cpp"
         "src/WakeWordEngine.cpp"
     INCLUDE_DIRS
         "include"
@@ -21,3 +22,7 @@ idf_component_register(
         log
         heap
 )
+
+# The wake-word feed filters 4 channels at 32 kHz on the audio core; at the
+# project's -Og the filter loop cost ~18% of core 1 (2026-12-12).
+set_source_files_properties(src/HalfBandDecimator.cpp PROPERTIES COMPILE_OPTIONS "-O2")

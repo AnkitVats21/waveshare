@@ -1,5 +1,6 @@
 #include "bindings.h"
 #include "audio_core/Resampler.h"
+#include "audio_core/HalfBandDecimator.h"
 #include <nanobind/stl/vector.h>
 
 void init_resampler(nb::module_& m) {
@@ -23,6 +24,19 @@ void init_resampler(nb::module_& m) {
             dst.resize(n);
             return dst;
         }, nb::arg("src"), nb::arg("src_rate"), nb::arg("dst_rate"), nb::arg("dst_max") = 4096);
+
+    nb::class_<HalfBandDecimator>(m, "HalfBandDecimator")
+        .def(nb::init<>())
+        .def("reset", &HalfBandDecimator::reset)
+        .def("process", [](HalfBandDecimator& self, const std::vector<int16_t>& src, int channels) {
+            size_t frames = channels > 0 ? src.size() / static_cast<size_t>(channels) : 0;
+            std::vector<int16_t> dst((frames / 2 + 1) * static_cast<size_t>(channels > 0 ? channels : 1));
+            size_t n = self.process(src.data(), frames, dst.data(), channels);
+            dst.resize(n * static_cast<size_t>(channels > 0 ? channels : 0));
+            return dst;
+        }, nb::arg("src"), nb::arg("channels") = 1)
+        .def_ro_static("TAPS", &HalfBandDecimator::kTaps)
+        .def_ro_static("MAX_CHANNELS", &HalfBandDecimator::kMaxChannels);
 
     m.def("compute_resampled_frames", &computeResampledFrames,
           nb::arg("src_frames"), nb::arg("src_rate"), nb::arg("dst_rate"));

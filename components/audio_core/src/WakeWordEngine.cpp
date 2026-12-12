@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <new>
 
 #include "esp_afe_sr_iface.h"
 #include "esp_afe_sr_models.h"
@@ -10,6 +11,7 @@
 #include "esp_wn_models.h"
 #include "model_path.h"
 
+#include "audio_core/HalfBandDecimator.h"
 #include "audio_core/MicCapture.h"  // for Buffers::MIC_TX_BUF
 #include "audio_core/SpeakerPlayback.h"
 #include "audio_core/AudioOrchestrator.h"
@@ -243,6 +245,11 @@ void WakeWordEngine::feedTask(esp_afe_sr_data_t *afe_data) {
         return;
     }
 
+    // 32 kHz -> 16 kHz goes through the half-band filter: plain decimation
+    // folds 8-16 kHz into the band, which the AEC can't cancel. Any other
+    // rate ratio falls back to linear interpolation. The filter's history
+    // (2.3 KB) is too big for this task's 3 KB stack: it goes in PSRAM,
+    // where it stays in the data cache.
     LinearResampler resampler;
 
     // Capture buffer: read proportional samples for the local hardware rate
@@ -260,18 +267,29 @@ void WakeWordEngine::feedTask(esp_afe_sr_data_t *afe_data) {
     int16_t *afe_buff = static_cast<int16_t *>(
         heap_caps_malloc(afe_buf_bytes, MALLOC_CAP_SPIRAM));
 
+    HalfBandDecimator *decimator = nullptr;
+    if (HW_RATE == 2 * AFE_RATE && feed_channel <= HalfBandDecimator::kMaxChannels) {
+        void *mem = heap_caps_malloc(sizeof(HalfBandDecimator), MALLOC_CAP_SPIRAM);
+        if (mem) decimator = new (mem) HalfBandDecimator();
+    }
+    if (!decimator) {
+        ESP_LOGW(TAG, "feedTask: no anti-alias filter, linear downsample (ch=%d)", feed_channel);
+    }
+
     if (!hw_buff || !afe_buff) {
         ESP_LOGE(TAG, "Failed to allocate feed buffers (hw=%d, afe=%d bytes)",
                  hw_buf_bytes, afe_buf_bytes);
         if (hw_buff)  heap_caps_free(hw_buff);
         if (afe_buff) heap_caps_free(afe_buff);
+        if (decimator) heap_caps_free(decimator);
         xSemaphoreGive(m_feed_done);
         vTaskDelete(nullptr);
         return;
     }
 
-    ESP_LOGI(TAG, "feedTask: %luHz→16kHz downsample active (hw_chunk=%d, afe_chunk=%d, ch=%d)",
-             (unsigned long)HW_RATE, hw_chunksize, afe_chunksize, feed_channel);
+    ESP_LOGI(TAG, "feedTask: %luHz→16kHz %s downsample (hw_chunk=%d, afe_chunk=%d, ch=%d)",
+             (unsigned long)HW_RATE, decimator ? "half-band" : "linear",
+             hw_chunksize, afe_chunksize, feed_channel);
 
     // The two mic channels of the feed format (e.g. "RMNM" -> 1 and 3) for
     // the stereo recording tap.
@@ -333,7 +351,11 @@ void WakeWordEngine::feedTask(esp_afe_sr_data_t *afe_data) {
         }
 
         // Downsample local hardware rate -> 16kHz across all channels
-        resampler.resample(hw_buff, hw_chunksize, afe_buff, afe_chunksize, feed_channel);
+        if (decimator) {
+            decimator->process(hw_buff, hw_chunksize, afe_buff, feed_channel);
+        } else {
+            resampler.resample(hw_buff, hw_chunksize, afe_buff, afe_chunksize, feed_channel);
+        }
 
         // Feed 16kHz data to AFE SR engine
         m_afe_handle->feed(afe_data, afe_buff);
@@ -373,6 +395,7 @@ void WakeWordEngine::feedTask(esp_afe_sr_data_t *afe_data) {
     }
     heap_caps_free(hw_buff);
     heap_caps_free(afe_buff);
+    if (decimator) heap_caps_free(decimator);  // trivially destructible
     esp_task_wdt_delete(nullptr);
     xSemaphoreGive(m_feed_done);
     vTaskDelete(nullptr);

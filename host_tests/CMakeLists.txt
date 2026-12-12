@@ -62,6 +62,7 @@ nanobind_add_module(waveshare_host
     ../components/core_sysdb/src/BufferManager.cpp
     ../components/core_sysdb/src/ReactorTask.cpp
     ../components/audio_core/src/Resampler.cpp
+    ../components/audio_core/src/HalfBandDecimator.cpp
     bindings/bind_alerts.cpp
     ../components/audio_core/src/AlertMixer.cpp
     ../components/audio_core/src/AlertTones.cpp
