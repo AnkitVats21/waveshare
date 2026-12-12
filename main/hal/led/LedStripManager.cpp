@@ -48,9 +48,18 @@ esp_err_t LedStripManager::init(gpio_num_t gpio, uint32_t led_count) {
   return ESP_OK;
 }
 
+// This board's LEDs take their bytes in R, G, B order, but led_strip always
+// sends G, R, B (WS2812): it puts its "green" argument first. So red and
+// green are passed swapped, and the LEDs get R, G, B. (Checked on the board:
+// pure red glowed green, blue stayed blue.)
+static inline esp_err_t setRgb(led_strip_handle_t strip, uint32_t index,
+                               uint32_t r, uint32_t g, uint32_t b) {
+  return led_strip_set_pixel(strip, index, g, r, b);
+}
+
 void LedStripManager::setPixel(uint32_t index, uint32_t r, uint32_t g, uint32_t b) {
   if (m_led_strip && xSemaphoreTake(m_hal_mutex, portMAX_DELAY) == pdTRUE) {
-    led_strip_set_pixel(m_led_strip, index, r, g, b);
+    setRgb(m_led_strip, index, r, g, b);
     xSemaphoreGive(m_hal_mutex);
   }
 }
@@ -58,7 +67,7 @@ void LedStripManager::setPixel(uint32_t index, uint32_t r, uint32_t g, uint32_t 
 void LedStripManager::setAll(uint32_t r, uint32_t g, uint32_t b) {
   if (m_led_strip && xSemaphoreTake(m_hal_mutex, portMAX_DELAY) == pdTRUE) {
     for (uint32_t i = 0; i < m_led_count; i++) {
-      led_strip_set_pixel(m_led_strip, i, r, g, b);
+      setRgb(m_led_strip, i, r, g, b);
     }
     xSemaphoreGive(m_hal_mutex);
   }
