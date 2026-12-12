@@ -62,6 +62,10 @@ database system path="/sdcard/db/system.ndb" flush=every_commit sysdb_include="c
         // connection for YouTube, e.g. "wss://hub.wiztex.in/hub/relay"; its
         // token is relay_token (NVS). "" = off.
         field relay_url:            string         tag=30
+        // The wake-word feed's 32 -> 16 kHz step: true = the half-band
+        // anti-alias filter, false = every other sample (the old way, kept
+        // to A/B the AEC).
+        field feed_antialias:       bool = true    tag=31
     }
 
     // One document per assistant profile (persona), keyed by its id as a

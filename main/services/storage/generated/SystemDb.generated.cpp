@@ -89,6 +89,7 @@ void Settings::encode(nexus_db::Writer& w, uint64_t fields) const {
     if (fields & F_UPLINK_OPUS_COMPLEXITY) w.u8(27, uplink_opus_complexity);
     if (fields & F_ACTIVE_PROFILE) w.u16(28, active_profile);
     if (fields & F_RELAY_URL) w.str(30, relay_url);
+    if (fields & F_FEED_ANTIALIAS) w.boolean(31, feed_antialias);
 }
 
 void Settings::decode(std::string_view value) {
@@ -127,6 +128,7 @@ void Settings::decode(std::string_view value) {
             case 27: nexus_db::FieldReader::read(v, len, uplink_opus_complexity); break;
             case 28: nexus_db::FieldReader::read(v, len, active_profile); break;
             case 30: nexus_db::FieldReader::read(v, len, relay_url); break;
+            case 31: nexus_db::FieldReader::read(v, len, feed_antialias); break;
             default: break;  // unknown tag: a newer or retired field
         }
     }

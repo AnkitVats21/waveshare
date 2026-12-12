@@ -114,6 +114,10 @@ public:
      *  often the AFE's VAD calls the echo-cancelled mic "speech" and how loud
      *  that output is; one log line per reply. Nothing is sent anywhere. */
     void setEchoMeasure(bool on) { m_echo_measure = on; }
+
+    /** 32 -> 16 kHz feed step: the half-band anti-alias filter (default) or
+     *  every other sample. Takes effect on the next chunk. */
+    void setFeedAntialias(bool on) { m_feed_antialias = on; }
     /** Barge-in: the mic keeps streaming while assistant voice plays, so the
      *  person can talk over a reply (Gemini's VAD interrupts it). */
     void setBargeIn(bool on) { m_barge_in = on; }
@@ -155,6 +159,7 @@ private:
     volatile bool m_manual_wake_requested  = false;
     volatile uint32_t m_manual_silence_ms  = 0;
     volatile bool m_echo_measure           = false;
+    volatile bool m_feed_antialias         = true;
     volatile bool m_barge_in               = false;
     volatile bool m_full_duplex            = false;
     volatile bool m_speaker_mode           = false;

@@ -325,6 +325,10 @@ void AudioService::enterAssistantPlaybackModeNow() {
     if (!ww.keepMicDuringVoice()) ww.pauseHardware();
 }
 
+void AudioService::setFeedAntialias(bool on) {
+    WakeWordEngine::getInstance().setFeedAntialias(on);
+}
+
 void AudioService::setVoiceOptions(bool echo_measure, bool barge_in) {
     WakeWordEngine::getInstance().setEchoMeasure(echo_measure);
     WakeWordEngine::getInstance().setBargeIn(barge_in);

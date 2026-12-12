@@ -64,6 +64,8 @@ void addDefaults(JsonDocument& doc) {
 //   keepalive_s:      the connection stays open this long after a session,
 //                     so a quick follow-up wake skips connecting (0 = close)
 //   echo_measure:     log how much echo the mic picks up during replies
+//   feed_antialias:   filter the wake-word feed before halving its rate
+//                     (default; false = every other sample, to A/B the AEC)
 //   barge_in:         keep the mic streaming during replies, so talking
 //                     over one interrupts it
 //   web_search:       give Gemini Google Search on the models that have it
@@ -86,6 +88,7 @@ esp_err_t getGeminiHandler(httpd_req_t* req) {
     doc["resume_min"] = s.resume_min;
     doc["keepalive_s"] = s.keepalive_s;
     doc["echo_measure"] = s.echo_measure;
+    doc["feed_antialias"] = s.feed_antialias;
     doc["barge_in"] = s.barge_in;
     doc["web_search"] = s.web_search;
     doc["weather_location"] = s.weather_location;
@@ -233,6 +236,10 @@ esp_err_t setGeminiHandler(httpd_req_t* req) {
         s.barge_in = doc["barge_in"];
         fields |= Settings::F_BARGE_IN;
     }
+    if (doc["feed_antialias"].is<bool>()) {
+        s.feed_antialias = doc["feed_antialias"];
+        fields |= Settings::F_FEED_ANTIALIAS;
+    }
     auto takeInt = [&](const char* key, int max, uint64_t bit, auto& dst) {
         if (!doc[key].is<int>()) return true;
         int v = doc[key];
@@ -277,6 +284,9 @@ esp_err_t setGeminiHandler(httpd_req_t* req) {
     if (fields & (Settings::F_ECHO_MEASURE | Settings::F_BARGE_IN)) {
         Settings now = Services::loadSettings();
         AudioService::setVoiceOptions(now.echo_measure, now.barge_in);
+    }
+    if (fields & Settings::F_FEED_ANTIALIAS) {
+        AudioService::setFeedAntialias(s.feed_antialias);
     }
     return Http::sendOk(req, "Gemini config updated; applies to the next session");
 }

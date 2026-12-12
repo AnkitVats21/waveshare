@@ -218,6 +218,7 @@ extern "C" void app_main(void) {
     {
         ndb::system::Settings s = Services::loadSettings();
         AudioService::setVoiceOptions(s.echo_measure, s.barge_in);
+        AudioService::setFeedAntialias(s.feed_antialias);
     }
     AudioOrchestrator::getInstance().begin();
     AlertPlayer::getInstance().begin();

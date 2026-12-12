@@ -34,6 +34,8 @@ public:
 
     // Echo measurement and barge-in (system.ndb settings), applied at once.
     static void setVoiceOptions(bool echo_measure, bool barge_in);
+    // The wake-word feed's anti-alias filter (feed_antialias setting).
+    static void setFeedAntialias(bool on);
 
     // IWakeWordListener interface
     void onWakeWord(uint8_t channel) override;

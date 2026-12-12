@@ -315,6 +315,8 @@ void WakeWordEngine::feedTask(esp_afe_sr_data_t *afe_data) {
 
     esp_task_wdt_add(nullptr);
 
+    bool filtering = decimator != nullptr;  // logs a change of feed_antialias
+
     // Warm-up: ignore the first ~800ms to let mic hardware bias settle
     int warmup_chunks = 50;
 
@@ -351,7 +353,13 @@ void WakeWordEngine::feedTask(esp_afe_sr_data_t *afe_data) {
         }
 
         // Downsample local hardware rate -> 16kHz across all channels
-        if (decimator) {
+        const bool filter = decimator && m_feed_antialias;
+        if (filter != filtering) {
+            filtering = filter;
+            if (filter) decimator->reset();  // its history is from before the switch
+            LOGI_AUDIO("Feed downsample: %s", filter ? "half-band filter" : "every other sample");
+        }
+        if (filter) {
             decimator->process(hw_buff, hw_chunksize, afe_buff, feed_channel);
         } else {
             resampler.resample(hw_buff, hw_chunksize, afe_buff, afe_chunksize, feed_channel);
